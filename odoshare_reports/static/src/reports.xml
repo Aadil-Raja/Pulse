@@ -1,0 +1,378 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="odoshare_reports.QuarterCards">
+        <div class="o_ods_rep_kpis">
+            <a href="#" class="o_ods_rep_kpi" t-on-click.prevent="() => this.openItems(qq, this.SALES, 'base', this.t.totalSales)">
+                <span class="o_ods_rep_kpi_label"><i class="fa fa-line-chart"/> <t t-out="t.totalSales"/></span>
+                <span class="o_ods_rep_kpi_value o_ods_n" t-out="fmt(s.totalSales)"/>
+            </a>
+            <a href="#" class="o_ods_rep_kpi" t-on-click.prevent="() => this.openItems(qq, this.SALES, 'vat', this.t.salesTax)">
+                <span class="o_ods_rep_kpi_label"><i class="fa fa-percent"/> <t t-out="t.salesTax"/></span>
+                <span class="o_ods_rep_kpi_value o_ods_n" t-out="fmt(s.salesTax)"/>
+            </a>
+            <a href="#" class="o_ods_rep_kpi" t-on-click.prevent="() => this.openItems(qq, this.PURCHASES, 'base', this.t.totalPurchases)">
+                <span class="o_ods_rep_kpi_label"><i class="fa fa-shopping-bag"/> <t t-out="t.totalPurchases"/></span>
+                <span class="o_ods_rep_kpi_value o_ods_n" t-out="fmt(s.totalPurchases)"/>
+            </a>
+            <a href="#" class="o_ods_rep_kpi" t-on-click.prevent="() => this.openItems(qq, this.PURCHASES, 'vat', this.t.purchTax)">
+                <span class="o_ods_rep_kpi_label"><i class="fa fa-percent"/> <t t-out="t.purchTax"/></span>
+                <span class="o_ods_rep_kpi_value o_ods_n" t-out="fmt(s.purchTax)"/>
+            </a>
+            <div class="o_ods_rep_kpi o_ods_rep_kpi_net">
+                <span class="o_ods_rep_kpi_label"><i class="fa fa-calculator"/> <t t-out="netLabel(s.net)"/></span>
+                <span class="o_ods_rep_kpi_value o_ods_n" t-out="fmt(s.net)"/>
+            </div>
+        </div>
+    </t>
+
+    <t t-name="odoshare_reports.Page">
+        <div class="o_ods_acc_reports o_action" t-att-dir="isArabic ? 'rtl' : 'ltr'">
+            <div class="o_ods_rep_inner">
+
+                <header class="o_ods_rep_header">
+                    <div class="o_ods_rep_heading">
+                        <a href="#" class="o_ods_rep_home_btn" t-att-class="{'active': !state.section, 'o_ods_rep_nohome': !hasHome}" t-on-click.prevent="goHome">
+                            <span class="o_ods_rep_icon"><i class="fa fa-bar-chart"/></span>
+                            <h1 t-out="t.dashboardTitle"/>
+                        </a>
+                    </div>
+                    <nav t-if="state.available" class="o_ods_rep_nav o_ods_no_print">
+                        <t t-foreach="sections" t-as="sec" t-key="sec.key">
+                            <button t-att-class="'o_ods_rep_navbtn' + (state.section === sec.key ? ' active' : '')" t-att-style="'--btn: ' + sec.color" t-on-click="() => this.openSection(sec.key)">
+                                <i t-att-class="'fa ' + sec.icon"/><span t-out="label(sec.name)"/>
+                            </button>
+                        </t>
+                    </nav>
+                    <div t-if="!state.section and hasHome" class="o_ods_rep_actions o_ods_no_print">
+                        <button class="btn o_ods_rep_btn" t-on-click="() => this.load()" t-att-disabled="state.loading">
+                            <i t-att-class="'fa fa-refresh' + (state.loading ? ' fa-spin' : '')"/> <t t-out="t.refresh"/>
+                        </button>
+                        <Dropdown position="'bottom-end'" menuClass="'o_ods_rep_export_menu'">
+                        <button class="btn o_ods_rep_btn o_ods_rep_export" t-att-disabled="!hasData or state.exporting">
+                            <i t-att-class="'fa ' + (state.exporting ? 'fa-circle-o-notch fa-spin' : 'fa-download')"/> <t t-out="t.export"/> <i class="fa fa-caret-down o_ods_rep_caret"/>
+                        </button>
+                        <t t-set-slot="content">
+                        <DropdownItem onSelected="() => this.exportHome('xlsx')"><i class="fa fa-file-excel-o text-success"/> Excel</DropdownItem>
+                        <DropdownItem onSelected="() => this.exportHome('pdf', 'portrait')"><i class="fa fa-file-pdf-o text-danger"/> <t t-out="t.pdfPortrait"/></DropdownItem>
+                        <DropdownItem onSelected="() => this.exportHome('pdf', 'landscape')"><i class="fa fa-file-pdf-o fa-rotate-90 text-danger"/> <t t-out="t.pdfLandscape"/></DropdownItem>
+                    </t>
+                    </Dropdown>
+                    </div>
+                </header>
+
+                <t t-if="currentReport">
+                    <ReportView t-key="currentReport.key" def="currentReportDef" section="currentSection" lang="isArabic ? 'ar' : 'en'" onBack="() => this.openSection(this.state.section)"/>
+                </t>
+                <t t-elif="currentSection">
+                    <div class="o_ods_rep_groups" t-att-style="'--sec: ' + currentSection.color">
+                        <t t-foreach="groupsOf(currentSection)" t-as="grp" t-key="grp.key">
+                            <h3 t-if="grp.name" class="o_ods_rep_group_title"><span t-if="grp.num" class="o_ods_rep_group_num o_ods_n" t-out="grp.num"/><t t-out="label(grp.name)"/></h3>
+                            <div class="o_ods_rep_catalog" t-att-style="'--sec: ' + currentSection.color">
+                                <t t-foreach="grp.reports" t-as="rep" t-key="rep.key">
+                                    <a href="#" class="o_ods_rep_catcard" t-on-click.prevent="() => this.openReport(rep.key)">
+                                        <span class="o_ods_rep_caticon"><i t-att-class="'fa ' + rep.icon"/></span>
+                                        <span class="o_ods_rep_cattext">
+                                            <span class="o_ods_rep_catname" t-out="label(rep.name)"/>
+                                            <span class="o_ods_rep_catdesc" t-out="label(rep.desc)"/>
+                                        </span>
+                                        <i class="fa fa-chevron-right o_ods_rep_catgo"/>
+                                    </a>
+                                </t>
+                            </div>
+                        </t>
+                    </div>
+                </t>
+                <t t-else="">
+
+                <div t-if="state.loading and !hasData" class="o_ods_rep_msg">
+                    <i class="fa fa-circle-o-notch fa-spin"/> <t t-out="t.loading"/>
+                </div>
+                <div t-elif="state.error" class="o_ods_rep_msg o_ods_rep_msg_error">
+                    <i class="fa fa-exclamation-triangle"/> <t t-out="t.error"/>: <t t-out="state.error"/>
+                </div>
+                <div t-elif="state.noTags" class="o_ods_rep_msg o_ods_rep_msg_error">
+                    <i class="fa fa-info-circle"/> <t t-out="t.noTags"/>
+                </div>
+                <t t-else="">
+
+                    <t t-set="cq" t-value="currentQuarter"/>
+                    <section class="o_ods_rep_card o_ods_rep_current">
+                        <div class="o_ods_rep_card_head">
+                            <div>
+                                <div class="o_ods_rep_kicker"><i class="fa fa-clock-o"/> <t t-out="t.currentTitle"/></div>
+                                <h2>
+                                    <t t-out="quarterName(cq)"/>
+                                    <span class="o_ods_rep_months" t-out="quarterMonths(cq)"/>
+                                </h2>
+                                <div class="o_ods_rep_period">
+                                    <t t-out="t.currentHint"/> (<t t-out="t.untilToday"/> <span class="o_ods_n" t-out="formatDate(today)"/>)
+                                </div>
+                            </div>
+                        </div>
+                        <t t-set="qq" t-value="cq"/>
+                        <t t-set="s" t-value="summary(cq)"/>
+                        <t t-call="odoshare_reports.QuarterCards"><t t-set="qq" t-value="cq"/><t t-set="s" t-value="summary(cq)"/></t>
+                    </section>
+
+                    <t t-set="pq" t-value="previousQuarter"/>
+                    <section class="o_ods_rep_card o_ods_rep_due">
+                        <div class="o_ods_rep_card_head">
+                            <div>
+                                <div class="o_ods_rep_kicker"><i class="fa fa-file-text-o"/> <t t-out="t.dueTitle"/></div>
+                                <h2>
+                                    <t t-out="quarterName(pq)"/>
+                                    <span class="o_ods_rep_months" t-out="quarterMonths(pq)"/>
+                                </h2>
+                                <div class="o_ods_rep_period">
+                                    <span class="o_ods_n" t-out="periodLabel(pq)"/> · <t t-out="t.dueHint"/>
+                                </div>
+                            </div>
+                            <div t-att-class="'o_ods_rep_deadline' + (deadlineStatus.late ? ' o_ods_rep_deadline_late' : '')">
+                                <div class="o_ods_rep_deadline_label" t-out="t.deadline"/>
+                                <div class="o_ods_rep_deadline_date o_ods_n" t-out="formatDate(deadline)"/>
+                                <div class="o_ods_rep_deadline_left" t-out="deadlineStatus.text"/>
+                            </div>
+                        </div>
+                        <t t-set="qq" t-value="pq"/>
+                        <t t-set="s" t-value="summary(pq)"/>
+                        <t t-call="odoshare_reports.QuarterCards"><t t-set="qq" t-value="pq"/><t t-set="s" t-value="summary(pq)"/></t>
+                    </section>
+
+                    <section class="o_ods_rep_card o_ods_rep_older">
+                        <div class="o_ods_rep_card_head">
+                            <div>
+                                <div class="o_ods_rep_kicker"><i class="fa fa-history"/> <t t-out="t.olderTitle"/></div>
+                            </div>
+                        </div>
+                        <table class="o_ods_rep_quarters">
+                            <thead>
+                                <tr>
+                                    <th t-out="t.quarter"/>
+                                    <th t-out="t.period"/>
+                                    <th class="o_ods_rep_num" t-out="t.totalSales"/>
+                                    <th class="o_ods_rep_num" t-out="t.salesTax"/>
+                                    <th class="o_ods_rep_num" t-out="t.totalPurchases"/>
+                                    <th class="o_ods_rep_num" t-out="t.purchTax"/>
+                                    <th class="o_ods_rep_num" t-out="t.vatDue"/>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <t t-foreach="olderQuarters" t-as="oq" t-key="oq.year * 10 + oq.q">
+                                    <t t-set="os" t-value="summary(oq)"/>
+                                    <tr>
+                                        <td class="o_ods_rep_qname" t-out="quarterName(oq)"/>
+                                        <td class="o_ods_rep_qperiod" t-out="quarterMonths(oq)"/>
+                                        <td class="o_ods_rep_num"><a href="#" t-on-click.prevent="() => this.openItems(oq, this.SALES, 'base', this.t.totalSales)"><span class="o_ods_n" t-out="fmt(os.totalSales)"/></a></td>
+                                        <td class="o_ods_rep_num"><a href="#" t-on-click.prevent="() => this.openItems(oq, this.SALES, 'vat', this.t.salesTax)"><span class="o_ods_n" t-out="fmt(os.salesTax)"/></a></td>
+                                        <td class="o_ods_rep_num"><a href="#" t-on-click.prevent="() => this.openItems(oq, this.PURCHASES, 'base', this.t.totalPurchases)"><span class="o_ods_n" t-out="fmt(os.totalPurchases)"/></a></td>
+                                        <td class="o_ods_rep_num"><a href="#" t-on-click.prevent="() => this.openItems(oq, this.PURCHASES, 'vat', this.t.purchTax)"><span class="o_ods_n" t-out="fmt(os.purchTax)"/></a></td>
+                                        <td t-att-class="'o_ods_rep_num o_ods_rep_qnet' + (os.net &lt; 0 ? ' o_ods_rep_qnet_claim' : '')">
+                                            <span class="o_ods_n" t-out="fmt(os.net)"/>
+                                        </td>
+                                    </tr>
+                                </t>
+                            </tbody>
+                        </table>
+                    </section>
+
+                    <p class="o_ods_rep_notes"><i class="fa fa-info-circle"/> <t t-out="t.notes"/></p>
+                </t>
+                </t>
+            </div>
+        </div>
+    </t>
+
+    <t t-name="odoshare_reports.ReportView">
+        <div class="o_ods_rv" t-att-style="'--sec: ' + props.section.color">
+            <div class="o_ods_rv_head">
+                <button class="btn o_ods_rep_btn o_ods_no_print" t-on-click="() => this.props.onBack()">
+                    <i class="fa fa-chevron-left o_ods_rv_backicon"/> <t t-out="t.back"/>
+                </button>
+                <span class="o_ods_rv_icon"><i t-att-class="'fa ' + def.icon"/></span>
+                <div class="o_ods_rv_title">
+                    <h2 t-out="label(def.name)"/>
+                    <div class="o_ods_rv_sub o_ods_print_only">
+                        <t t-out="label(props.section.name)"/>
+                        <t t-if="periodText()"> · <span class="o_ods_n" t-out="periodText()"/></t>
+                    </div>
+                </div>
+                <div class="o_ods_rv_filters o_ods_no_print">
+                    <t t-if="dateMode !== 'none'">
+                        <label class="o_ods_rv_field">
+                            <span t-out="t.period"/>
+                            <select class="form-select" t-on-change="onPreset">
+                                <t t-foreach="presetOptions" t-as="p" t-key="p.key">
+                                    <option t-att-value="p.key" t-att-selected="state.preset === p.key" t-out="p.label"/>
+                                </t>
+                            </select>
+                        </label>
+                        <label t-if="dateMode === 'range'" class="o_ods_rv_field o_ods_rv_date">
+                            <span t-out="t.from"/>
+                            <DateTimeInput value="fromDate" type="'date'" onChange="(d) => this.setDate('from', d)"/>
+                        </label>
+                        <label class="o_ods_rv_field o_ods_rv_date">
+                            <span t-out="dateMode === 'upto' ? t.asOf : t.to"/>
+                            <DateTimeInput value="toDate" type="'date'" onChange="(d) => this.setDate('to', d)"/>
+                        </label>
+                    </t>
+                    <div t-if="def.partner" class="o_ods_rv_field o_ods_rv_m2o">
+                        <span t-out="def.partnerLabel ? label(def.partnerLabel) : t.partner"/>
+                        <RecordSelector resModel="'res.partner'" resId="state.partnerId" update="setPartner" placeholder="def.needPartner ? t.choose : t.all"/>
+                    </div>
+                    <div t-if="def.product" class="o_ods_rv_field o_ods_rv_m2o">
+                        <span t-out="t.product"/>
+                        <RecordSelector resModel="'product.product'" resId="state.productId" update="setProduct" placeholder="t.all"/>
+                    </div>
+                    <div t-if="def.warehouse" class="o_ods_rv_field o_ods_rv_m2o">
+                        <span t-out="t.warehouse"/>
+                        <RecordSelector resModel="'stock.warehouse'" resId="state.warehouseId" update="setWarehouse" placeholder="t.all"/>
+                    </div>
+                    <div t-if="def.category" class="o_ods_rv_field o_ods_rv_m2o">
+                        <span t-out="t.category"/>
+                        <RecordSelector resModel="'product.category'" resId="state.categId" update="setCateg" placeholder="t.all"/>
+                    </div>
+                    <t t-foreach="optionDefs" t-as="o" t-key="o.key">
+                        <label class="o_ods_rv_field">
+                            <span t-out="o.label"/>
+                            <select class="form-select" t-on-change="(ev) => setOpt(o.key, ev.target.value)">
+                                <t t-foreach="o.choices" t-as="c" t-key="c.value">
+                                    <option t-att-value="c.value" t-att-selected="state.opts[o.key] === c.value" t-out="c.label"/>
+                                </t>
+                            </select>
+                        </label>
+                    </t>
+                    <label t-if="groupbyOptions.length and def.kind === 'docs'" class="o_ods_rv_field">
+                        <span t-out="t.groupby"/>
+                        <select class="form-select" t-on-change="onGroupby">
+                            <option value="" t-att-selected="!state.groupby" t-out="t.none"/>
+                            <t t-foreach="groupbyOptions" t-as="g" t-key="g.key">
+                                <option t-att-value="g.key" t-att-selected="state.groupby === g.key" t-out="g.label"/>
+                            </t>
+                        </select>
+                    </label>
+                    <t t-if="def.kind === 'analysis'">
+                        <label class="o_ods_rv_field">
+                            <span t-out="t.groupby"/>
+                            <select class="form-select" t-on-change="onGroupby">
+                                <t t-foreach="groupbyOptions" t-as="g" t-key="g.key">
+                                    <option t-att-value="g.key" t-att-selected="state.groupby === g.key" t-out="g.label"/>
+                                </t>
+                            </select>
+                        </label>
+                        <label class="o_ods_rv_field">
+                            <span t-out="t.sub"/>
+                            <select class="form-select" t-on-change="onSub">
+                                <option value="" t-att-selected="!state.sub" t-out="t.none"/>
+                                <t t-foreach="groupbyOptions" t-as="g" t-key="g.key">
+                                    <option t-if="g.key !== state.groupby" t-att-value="g.key" t-att-selected="state.sub === g.key" t-out="g.label"/>
+                                </t>
+                            </select>
+                        </label>
+                    </t>
+                    <label t-if="canCompare" class="o_ods_rv_check">
+                        <input type="checkbox" t-att-checked="state.compare" t-on-change="onCompare"/>
+                        <span t-out="t.compare"/>
+                    </label>
+                    <div class="o_ods_rv_field o_ods_rv_search">
+                        <span>&#160;</span>
+                        <input type="text" class="form-control" t-att-placeholder="t.search" t-on-input="onSearch" t-att-value="state.search"/>
+                    </div>
+                    <div t-if="hasExpandable" class="o_ods_rv_expand">
+                        <button class="btn btn-link" t-on-click="() => this.expandAll(true)"><i class="fa fa-plus-square-o"/> <t t-out="t.expandAll"/></button>
+                        <button class="btn btn-link" t-on-click="() => this.expandAll(false)"><i class="fa fa-minus-square-o"/> <t t-out="t.collapseAll"/></button>
+                    </div>
+                </div>
+                <div class="o_ods_rv_actions o_ods_no_print">
+                    <button class="btn o_ods_rep_btn o_ods_rv_ibtn" t-on-click="reload" t-att-disabled="state.loading" t-att-title="t.refresh">
+                        <i t-att-class="'fa fa-refresh' + (state.loading ? ' fa-spin' : '')"/>
+                    </button>
+                    <Dropdown position="'bottom-end'" menuClass="'o_ods_rep_export_menu'">
+                        <button class="btn o_ods_rep_btn o_ods_rep_export o_ods_rv_ebtn" t-att-disabled="!state.table or state.exporting">
+                            <i t-att-class="'fa ' + (state.exporting ? 'fa-circle-o-notch fa-spin' : 'fa-download')"/> <t t-out="t.export"/> <i class="fa fa-caret-down o_ods_rep_caret"/>
+                        </button>
+                        <t t-set-slot="content">
+                        <DropdownItem onSelected="() => this.exportExcel()"><i class="fa fa-file-excel-o text-success"/> Excel</DropdownItem>
+                        <DropdownItem onSelected="() => this.exportPdf('portrait')"><i class="fa fa-file-pdf-o text-danger"/> <t t-out="t.pdfPortrait"/></DropdownItem>
+                        <DropdownItem onSelected="() => this.exportPdf('landscape')"><i class="fa fa-file-pdf-o fa-rotate-90 text-danger"/> <t t-out="t.pdfLandscape"/></DropdownItem>
+                    </t>
+                    </Dropdown>
+                </div>
+            </div>
+
+            <div class="o_ods_rv_card">
+                <div t-if="state.loading and !state.table" class="o_ods_rep_msg"><i class="fa fa-circle-o-notch fa-spin"/> <t t-out="t.loading"/></div>
+                <div t-elif="state.error" class="o_ods_rep_msg o_ods_rep_msg_error"><i class="fa fa-exclamation-triangle"/> <t t-out="state.error"/></div>
+                <t t-elif="state.table">
+                    <t t-set="table" t-value="state.table"/>
+                    <div t-if="table.cards" class="o_ods_rv_kpis">
+                        <section t-foreach="table.cards" t-as="g" t-key="g.key" class="o_ods_rv_kpigroup">
+                            <h3 t-out="g.title"/>
+                            <div class="o_ods_rv_kpigrid">
+                                <div t-foreach="g.items" t-as="k" t-key="k.key" class="o_ods_rv_kpi">
+                                    <div class="o_ods_rv_kpiname" t-out="k.name"/>
+                                    <div t-att-class="'o_ods_rv_kpival o_ods_n' + (k.neg ? ' o_ods_rv_neg' : '')" t-out="k.value"/>
+                                    <div class="o_ods_rv_kpiprev">
+                                        <i t-if="k.trend" t-att-class="'fa ' + (k.trend > 0 ? 'fa-arrow-up' : 'fa-arrow-down')"/>
+                                        <span t-out="t.previous"/>: <span class="o_ods_n" t-out="k.prev"/> <span class="o_ods_rv_kpiper o_ods_n" t-out="'(' + previousText + ')'"/>
+                                    </div>
+                                    <div class="o_ods_rv_kpiformula" t-out="k.formula"/>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                    <div t-elif="!table.rows.length" class="o_ods_rep_msg"><i class="fa fa-info-circle"/> <t t-out="table.note or t.noData"/></div>
+                    <div t-else="" class="o_ods_rv_scroll">
+                        <table t-att-class="'o_ods_rv_table' + (state.loading ? ' o_ods_rv_busy' : '')">
+                            <thead>
+                                <tr>
+                                    <t t-foreach="table.columns" t-as="col" t-key="col_index">
+                                        <th t-att-class="isNum(col.type) ? 'o_ods_rv_num' : ''" t-out="col.label"/>
+                                    </t>
+                                    <th class="o_ods_rv_fill"/>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <t t-foreach="visibleRows" t-as="row" t-key="row.id">
+                                    <tr t-att-class="(row.cls or '') + (row.bold ? ' o_ods_rv_bold' : '') + ' o_ods_rv_l' + (row.level or 0) + (row.open ? ' o_ods_rv_clickable' : '')">
+                                        <t t-foreach="table.columns" t-as="col" t-key="col_index">
+                                            <t t-set="v" t-value="cellValue(row, col_index)"/>
+                                            <td t-if="col_index === 0" class="o_ods_rv_first">
+                                                <span class="o_ods_rv_indent" t-att-style="'width:' + (row.level or 0) * 18 + 'px'"/>
+                                                <a t-if="row.loader or (row.children and row.children.length)" href="#" class="o_ods_rv_toggle" t-on-click.prevent="() => this.toggle(row)">
+                                                    <i t-att-class="'fa ' + (row.loading ? 'fa-circle-o-notch fa-spin' : row.expanded ? 'fa-caret-down' : 'fa-caret-right o_ods_rv_caret')"/>
+                                                </a>
+                                                <a t-if="row.open" href="#" class="o_ods_rv_link" t-on-click.prevent="() => row.open()" t-out="fmtCell(col.type, v)"/>
+                                                <a t-elif="row.cellOpen and row.cellOpen[0]" href="#" class="o_ods_rv_link" t-on-click.prevent="() => row.cellOpen[0]()" t-out="fmtCell(col.type, v)"/>
+                                                <span t-elif="row.loader or (row.children and row.children.length)" class="o_ods_rv_link" t-on-click="() => this.toggle(row)" t-out="fmtCell(col.type, v)"/>
+                                                <span t-else="" t-out="fmtCell(col.type, v)"/>
+                                            </td>
+                                            <td t-else="" t-att-class="(isNum(col.type) ? 'o_ods_rv_num' : '') + (isNum(col.type) and v &lt; 0 ? ' o_ods_rv_neg' : '')">
+                                                <t t-set="raw" t-value="row.cells[col_index]"/>
+                                                <input t-if="raw and raw.input" type="text" inputmode="decimal" class="form-control o_ods_rv_input o_ods_n o_ods_no_print_border" t-att-value="state.manual[raw.input] || ''" t-on-change="(ev) => this.onManual(raw.input, ev)"/>
+                                                <a t-elif="row.cellOpen and row.cellOpen[col_index]" href="#" t-on-click.prevent="() => row.cellOpen[col_index]()" t-att-class="isNum(col.type) ? 'o_ods_n' : ''" t-out="fmtCell(col.type, v)"/>
+                                                <span t-else="" t-att-class="isNum(col.type) or col.type === 'date' ? 'o_ods_n' : ''" t-out="fmtCell(col.type, v)"/>
+                                            </td>
+                                        </t>
+                                        <td class="o_ods_rv_fill"/>
+                                    </tr>
+                                </t>
+                            </tbody>
+                            <tfoot t-if="table.totals">
+                                <tr>
+                                    <t t-foreach="table.columns" t-as="col" t-key="col_index">
+                                        <td t-att-class="(isNum(col.type) ? 'o_ods_rv_num' : '') + (isNum(col.type) and table.totals[col_index] &lt; 0 ? ' o_ods_rv_neg' : '')">
+                                            <span t-att-class="isNum(col.type) ? 'o_ods_n' : ''" t-out="col_index === 0 ? table.totals[0] : fmtCell(col.type, table.totals[col_index])"/>
+                                        </td>
+                                    </t>
+                                    <td class="o_ods_rv_fill"/>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                    <p t-if="table.note and table.rows.length" class="o_ods_rep_notes o_ods_rv_note"><i class="fa fa-info-circle"/> <t t-out="table.note"/></p>
+                </t>
+            </div>
+        </div>
+    </t>
+</templates>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_reports_accounting" model="ir.actions.client">
+        <field name="name">Accounting Reports (Ledgers, Statements, Aged Balances)</field>
+        <field name="tag">odoshare_reports</field>
+        <field name="context" eval="{'ods_sections': ['accounting', 'financial', 'vat', 'sales_invoices', 'purchase_invoices'], 'ods_section': 'accounting'}"/>
+    </record>
+    <menuitem id="menu_reports_accounting" name="Accounting Reports (Ledgers, Statements, Aged Balances)" parent="account.menu_finance_reports" action="action_reports_accounting" sequence="2" groups="account.group_account_invoice,account.group_account_readonly"/>
+</odoo>

@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_report_stock_audit" model="ir.actions.report">
+        <field name="name">Product Stock Audit</field>
+        <field name="model">novator.stock.audit</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">novator_stock_audit.report_stock_audit</field>
+        <field name="print_report_name">'Stock Audit - %s' % object.product_id.display_name</field>
+        <field name="binding_type">report</field>
+    </record>
+
+    <template id="report_stock_audit">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.external_layout">
+                    <t t-set="company" t-value="o.company_id"/>
+                    <t t-set="uom" t-value="o.product_id.uom_id.name"/>
+                    <t t-set="fmt" t-value="{'widget': 'float', 'decimal_precision': 'Product Unit of Measure'}"/>
+                    <div class="page">
+                        <h2>Product Stock Audit</h2>
+                        <div class="row mb-3">
+                            <div class="col-6">
+                                <strong>Product:</strong> <span t-field="o.product_id"/><br/>
+                                <t t-if="o.lot_id"><strong>Lot / Serial:</strong> <span t-field="o.lot_id"/><br/></t>
+                                <strong>Unit:</strong> <span t-out="uom"/>
+                            </div>
+                            <div class="col-6">
+                                <strong>Period:</strong> <span t-field="o.date_from"/> - <span t-field="o.date_to"/><br/>
+                                <strong>Locations:</strong> <span t-field="o.scope_label"/>
+                            </div>
+                        </div>
+
+                        <table class="table table-sm table-bordered text-center mb-2">
+                            <thead><tr>
+                                <th>Opening</th><th>+ Purchased</th>
+                                <th t-if="o.vendor_return_qty">- Returned to vendors</th>
+                                <th>- Sold</th><th>+ Returned by customers</th>
+                                <th t-if="o.other_detail">+/- Other</th>
+                                <th>= Closing</th><th>Net sold</th>
+                            </tr></thead>
+                            <tbody><tr class="fw-bold">
+                                <td><span t-field="o.opening_qty"/></td><td><span t-field="o.purchased_qty"/></td>
+                                <td t-if="o.vendor_return_qty"><span t-field="o.vendor_return_qty"/></td>
+                                <td><span t-field="o.sold_qty"/></td><td><span t-field="o.customer_return_qty"/></td>
+                                <td t-if="o.other_detail"><span t-field="o.other_qty"/></td>
+                                <td><span t-field="o.closing_qty"/></td><td><span t-field="o.net_sold_qty"/></td>
+                            </tr></tbody>
+                        </table>
+                        <div class="border p-2 mb-3">
+                            <strong>What happened</strong>
+                            <div t-field="o.story"/>
+                        </div>
+                        <h5>Details by movement type</h5>
+                        <table class="table table-sm o_main_table">
+                            <thead>
+                                <tr>
+                                    <th>Movement</th>
+                                    <th class="text-end">In (+)</th>
+                                    <th class="text-end">Out (-)</th>
+                                    <th class="text-end">Moves</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                
+                                <tr t-foreach="o.line_ids.filtered(lambda l: l.direction != 'internal')" t-as="line">
+                                    <td><span t-field="line.key"/><div t-if="line.detail" class="text-muted small" t-field="line.detail"/></td>
+                                    <td class="text-end"><span t-if="line.direction == 'in'" t-field="line.qty_in"/></td>
+                                    <td class="text-end"><span t-if="line.direction == 'out'" t-field="line.qty_out"/></td>
+                                    <td class="text-end"><span t-field="line.move_count"/></td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Total</strong></td>
+                                    <td class="text-end"><strong t-field="o.total_in"/></td>
+                                    <td class="text-end"><strong t-field="o.total_out"/></td>
+                                    <td/>
+                                </tr>
+                                
+                                <t t-foreach="o.line_ids.filtered(lambda l: l.direction == 'internal' and l.move_count)" t-as="line">
+                                    <tr class="text-muted">
+                                        <td><span t-field="line.key"/> (no effect on stock)</td>
+                                        <td class="text-end" colspan="2"><span t-field="line.qty_internal"/></td>
+                                        <td class="text-end"><span t-field="line.move_count"/></td>
+                                    </tr>
+                                </t>
+                            </tbody>
+                        </table>
+                        <t t-set="rows" t-value="o._get_detail_rows()"/>
+                        <t t-if="rows">
+                            <h5 class="mt-4">Movements</h5>
+                            <table class="table table-sm" style="font-size: 11px;">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Reference</th>
+                                        <th>Partner</th>
+                                        <th>From</th>
+                                        <th>To</th>
+                                        <th>Type</th>
+                                        <th class="text-end">In</th>
+                                        <th class="text-end">Out</th>
+                                        <th class="text-end">Balance</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr t-foreach="rows" t-as="r">
+                                        <td><span t-out="r['date']" t-options="{'widget': 'datetime'}"/></td>
+                                        <td>
+                                            <span t-out="r['reference']"/>
+                                            <div t-if="r['lot']" class="text-muted">Lot: <span t-out="r['lot']"/></div>
+                                        </td>
+                                        <td><span t-out="r['partner']"/></td>
+                                        <td><span t-out="r['from']"/></td>
+                                        <td><span t-out="r['to']"/></td>
+                                        <td><span t-out="r['type']"/></td>
+                                        <td class="text-end">
+                                            <span t-if="r['qty_in']" t-out="r['qty_in']" t-options="fmt"/>
+                                            <span t-if="r['qty_internal']" class="text-muted" t-out="r['qty_internal']" t-options="fmt"/>
+                                        </td>
+                                        <td class="text-end"><span t-if="r['qty_out']" t-out="r['qty_out']" t-options="fmt"/></td>
+                                        <td class="text-end"><span t-out="r['balance']" t-options="fmt"/></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </t>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

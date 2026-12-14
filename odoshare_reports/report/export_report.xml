@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="paperformat_portrait" model="report.paperformat">
+        <field name="name">Reports export (A4 portrait)</field>
+        <field name="format">A4</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">52</field>
+        <field name="margin_bottom">32</field>
+        <field name="margin_left">0</field>
+        <field name="margin_right">0</field>
+        <field name="header_line" eval="False"/>
+        <field name="header_spacing">52</field>
+        <field name="dpi">90</field>
+        <field name="css_margins" eval="True"/>
+    </record>
+    <record id="paperformat_landscape" model="report.paperformat">
+        <field name="name">Reports export (A4 landscape)</field>
+        <field name="format">A4</field>
+        <field name="orientation">Landscape</field>
+        <field name="margin_top">52</field>
+        <field name="margin_bottom">32</field>
+        <field name="margin_left">0</field>
+        <field name="margin_right">0</field>
+        <field name="header_line" eval="False"/>
+        <field name="header_spacing">52</field>
+        <field name="dpi">90</field>
+        <field name="css_margins" eval="True"/>
+    </record>
+
+    <template id="report_table">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="doc">
+                <t t-set="company" t-value="env.company"/>
+                <t t-set="o" t-value="doc"/>
+                <t t-call="web.external_layout">
+                    <style>
+                        @font-face { font-family: 'Tajawal'; font-weight: 400; src: url('/web/static/fonts/google/Tajawal/Tajawal-Regular.ttf') format('truetype'); }
+                        @font-face { font-family: 'Tajawal'; font-weight: 700; src: url('/web/static/fonts/google/Tajawal/Tajawal-Bold.ttf') format('truetype'); }
+                        @font-face { font-family: 'Montserrat'; font-weight: 400; src: url('/web/static/fonts/google/Montserrat/Montserrat-Regular.ttf') format('truetype'); }
+                        @font-face { font-family: 'Montserrat'; font-weight: 700; src: url('/web/static/fonts/google/Montserrat/Montserrat-Bold.ttf') format('truetype'); }
+                        .o17lx { color: #1F2933; }
+                        .o17lx, .o17lx * { font-family: 'Montserrat', 'Tajawal', 'DejaVu Sans', sans-serif; }
+                        /* title: the report name, the line of the section / period / partner / date, a thin line */
+                        .o17lx h2 { font-size: 15pt; font-weight: 700; margin: 0 0 0.8mm 0; color: #1F2933; }
+                        .o17lx .o17lx-sub { font-size: 8.5pt; color: #6B7785; padding-bottom: 2.2mm; margin-bottom: 3.5mm; border-bottom: 0.4mm solid #343A40; }
+                        /* table: horizontal lines only, quiet header, numbers aligned to the end (no stripes: the PDF engine draws the
+                           background of a row moved to the next page as an empty band at the bottom of the page) */
+                        .o17lx table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+                        .o17lx th { background-color: #F1F3F5; color: #343A40; font-weight: 700; padding: 2mm 1.8mm 1.6mm; border: 0 none; border-bottom: 0.45mm solid #343A40; text-align: start; }
+                        .o17lx td { padding: 1.6mm 1.8mm 1.3mm; border: 0 none; border-bottom: 0.2mm solid #E9ECEF; vertical-align: top; }
+                        .o17lx th.o17lx-num, .o17lx td.o17lx-num { white-space: nowrap; direction: ltr; text-align: end; }
+                        .o17lx[dir=rtl] th.o17lx-num, .o17lx[dir=rtl] td.o17lx-num { text-align: left; }
+                        .o17lx[dir=ltr] th.o17lx-num, .o17lx[dir=ltr] td.o17lx-num { text-align: right; }
+                        .o17lx tr.o17lx-total td { font-weight: 700; background-color: #F1F3F5; border-top: 0.45mm solid #343A40; border-bottom: 0.45mm solid #343A40; padding-top: 2mm; padding-bottom: 1.8mm; }
+                        .o17lx thead { display: table-header-group; }
+                        /* a row is never cut between two pages (the PDF engine needs it on the row and on its cells) */
+                        .o17lx table { page-break-inside: auto; }
+                        .o17lx tr, .o17lx td, .o17lx th { page-break-inside: avoid; }
+                        .o17lx tr.o17lx-bold td { font-weight: 700; }
+                        .o17lx tr.o17lx-group td { font-weight: 700; }
+                        .o17lx tr.o17lx-grand td { font-weight: 700; border-top: 0.3mm solid #ADB5BD; }
+                        .o17lx td.o17lx-neg { color: #C92A2A; }
+                        .o17lx .o17lx-gap { display: inline-block; width: 6mm; }
+                        .o17lx .o17lx-lat { direction: ltr; unicode-bidi: embed; }
+                        /* landscape: the width is used for a bigger, clear text, each row on one line */
+                        .o17lx.o17lx-land h2 { font-size: 17pt; }
+                        .o17lx.o17lx-land .o17lx-sub { font-size: 10pt; }
+                        .o17lx.o17lx-land table { font-size: 11pt; }
+                        .o17lx.o17lx-land th { padding: 2.4mm 2mm 2mm; }
+                        .o17lx.o17lx-land td { padding: 2mm 2mm 1.7mm; }
+                        /* every cell on one line */
+                        .o17lx.o17lx-land th, .o17lx.o17lx-land td { white-space: nowrap; }
+                    </style>
+                    <div t-att-class="'page o17lx' + (' o17lx-land' if landscape else '')" t-att-dir="'rtl' if doc.x_rtl else 'ltr'">
+                        <div t-if="doc.x_subtitle" class="o17lx-sub" t-out="doc.x_subtitle"/>
+                        <t t-out="doc.x_html"/>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+
+    <template id="report_table_landscape">
+        <t t-call="odoshare_reports.report_table"><t t-set="landscape" t-value="True"/></t>
+    </template>
+
+    <record id="report_pdf_portrait" model="ir.actions.report">
+        <field name="name">Report (PDF)</field>
+        <field name="model">x_ods_report_export</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">odoshare_reports.report_table</field>
+        <field name="paperformat_id" ref="paperformat_portrait"/>
+        <field name="print_report_name">object.x_name</field>
+    </record>
+    <record id="report_pdf_landscape" model="ir.actions.report">
+        <field name="name">Report (PDF, landscape)</field>
+        <field name="model">x_ods_report_export</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">odoshare_reports.report_table_landscape</field>
+        <field name="paperformat_id" ref="paperformat_landscape"/>
+        <field name="print_report_name">object.x_name</field>
+    </record>
+</odoo>

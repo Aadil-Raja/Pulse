@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_reports" model="ir.actions.client">
+        <field name="name">Reports</field>
+        <field name="tag">odoshare_reports</field>
+    </record>
+</odoo>

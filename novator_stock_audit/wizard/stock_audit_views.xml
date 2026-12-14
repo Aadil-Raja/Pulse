@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_novator_stock_audit_form" model="ir.ui.view">
+        <field name="name">novator.stock.audit.form</field>
+        <field name="model">novator.stock.audit</field>
+        <field name="arch" type="xml">
+            <form string="Product Stock Audit">
+                <header>
+                    <button name="action_run" string="Run Audit" type="object"
+                            class="btn-primary" data-hotkey="r"/>
+                    <button name="action_print" string="Print PDF" type="object"
+                            invisible="state != 'done'" data-hotkey="p"/>
+                    <button name="action_open_all" string="All Movements" type="object"
+                            invisible="state != 'done'"/>
+                    <field name="state" invisible="1"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Product Stock Audit</h1>
+                    </div>
+                    <group>
+                        <group string="Product">
+                            <field name="product_id" options="{'no_create': True}"/>
+                            <field name="lot_id" options="{'no_create': True}"
+                                   groups="stock.group_production_lot"
+                                   invisible="not product_id"/>
+                            <field name="company_id" invisible="1"/>
+                        </group>
+                        <group string="Period">
+                            <field name="date_from"/>
+                            <field name="date_to"/>
+                        </group>
+                        <group string="Locations">
+                            <field name="warehouse_ids" widget="many2many_tags"
+                                   options="{'no_create': True}"
+                                   placeholder="All warehouses"/>
+                            <field name="location_ids" widget="many2many_tags"
+                                   options="{'no_create': True}"
+                                   groups="stock.group_stock_multi_locations"
+                                   placeholder="All internal locations"/>
+                        </group>
+                    </group>
+
+                    <div invisible="state != 'done'">
+                        <div class="row g-2 my-3 text-center">
+                            <div class="col">
+                                <div class="border rounded p-2 h-100 ">
+                                    <div class="text-muted small text-uppercase">Opening stock</div>
+                                    <div class="fs-3 fw-bold "><field name="opening_qty" nolabel="1"/></div>
+                                </div>
+                            </div>
+                            <div class="col">
+                                <div class="border rounded p-2 h-100 ">
+                                    <div class="text-muted small text-uppercase">+ Purchased</div>
+                                    <div class="fs-3 fw-bold text-success"><field name="purchased_qty" nolabel="1"/></div>
+                                </div>
+                            </div>
+                            <div class="col" invisible="not vendor_return_qty">
+                                <div class="border rounded p-2 h-100 ">
+                                    <div class="text-muted small text-uppercase">- Returned to vendors</div>
+                                    <div class="fs-3 fw-bold text-danger"><field name="vendor_return_qty" nolabel="1"/></div>
+                                </div>
+                            </div>
+                            <div class="col">
+                                <div class="border rounded p-2 h-100 ">
+                                    <div class="text-muted small text-uppercase">- Sold</div>
+                                    <div class="fs-3 fw-bold text-danger"><field name="sold_qty" nolabel="1"/></div>
+                                    <div class="small text-muted" invisible="not kit_sold_qty">incl. <field name="kit_sold_qty" nolabel="1" class="d-inline"/> in kits</div>
+                                </div>
+                            </div>
+                            <div class="col">
+                                <div class="border rounded p-2 h-100 ">
+                                    <div class="text-muted small text-uppercase">+ Returned by customers</div>
+                                    <div class="fs-3 fw-bold text-success"><field name="customer_return_qty" nolabel="1"/></div>
+                                </div>
+                            </div>
+                            <div class="col" invisible="not other_detail">
+                                <div class="border rounded p-2 h-100 ">
+                                    <div class="text-muted small text-uppercase">+/- Other</div>
+                                    <div class="fs-3 fw-bold "><field name="other_qty" nolabel="1"/></div>
+                                    <div class="small text-muted"><field name="other_detail" nolabel="1" class="d-inline"/></div>
+                                </div>
+                            </div>
+                            <div class="col">
+                                <div class="border rounded p-2 h-100 border-primary">
+                                    <div class="text-muted small text-uppercase">= Closing stock</div>
+                                    <div class="fs-3 fw-bold text-primary"><field name="closing_qty" nolabel="1"/></div>
+                                    <div class="small text-muted"><field name="uom_name" nolabel="1" class="d-inline"/></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-lg-3">
+                                <div class="rounded p-3 h-100 text-center" style="background-color: #e9f5ee;">
+                                    <div class="small text-uppercase text-muted">Net sold</div>
+                                    <div class="fs-2 fw-bold text-success"><field name="net_sold_qty" nolabel="1"/></div>
+                                    <div class="small text-muted">sold minus customer returns</div>
+                                </div>
+                            </div>
+                            <div class="col-lg-9">
+                                <div class="border rounded p-3 h-100">
+                                    <div class="fw-bold mb-1">What happened</div>
+                                    <field name="story" nolabel="1"/>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="alert alert-success" role="status" invisible="not check_ok">
+                            <i class="fa fa-check-circle me-1" title="OK"/>
+                            The closing stock matches Odoo's on-hand quantity for the end of the period
+                            (<field name="check_qty" nolabel="1" class="d-inline"/>).
+                        </div>
+                        <div class="alert alert-warning" role="alert" invisible="check_ok">
+                            <i class="fa fa-exclamation-triangle me-1" title="Warning"/>
+                            Odoo's on-hand quantity for the end of the period is
+                            <field name="check_qty" nolabel="1" class="d-inline"/>, a difference of
+                            <field name="difference_qty" nolabel="1" class="d-inline"/>.
+                            Check for stock moved with a different company or for locations outside the audit.
+                        </div>
+                        <div class="text-muted small mb-2">
+                            <span class="me-3"><b>Period:</b> <field name="period_label" nolabel="1" class="d-inline"/></span>
+                            <span><b>Locations:</b> <field name="scope_label" nolabel="1" class="d-inline"/></span>
+                        </div>
+                        <div class="fw-bold mt-3 mb-1">Details by movement type</div>
+                        <field name="line_ids" nolabel="1" readonly="1">
+                            <list create="0" delete="0" edit="0"
+                                  decoration-muted="move_count == 0"
+                                  decoration-info="direction == 'internal'">
+                                <field name="direction" column_invisible="1"/>
+                                <field name="key"/>
+                                <field name="detail" optional="show"/>
+                                <field name="qty_in" invisible="direction != 'in'" sum="Total in"/>
+                                <field name="qty_out" invisible="direction != 'out'" sum="Total out"/>
+                                <field name="qty_internal" optional="show" invisible="direction != 'internal'"/>
+                                <field name="move_count"/>
+                                <button name="action_open_lines" type="object" icon="fa-list"
+                                        title="Open moves" invisible="move_count == 0"/>
+                            </list>
+                        </field>
+                    </div>
+
+                    <field name="ledger_installed" invisible="1"/>
+                    <field name="check_ok" invisible="1"/>
+                    <div class="mt-4 p-3 rounded border" invisible="ledger_installed"
+                         style="background-color: #fbf5f0; border-color: #efdccb !important;">
+                        <div class="d-flex align-items-center flex-wrap gap-3">
+                            <i class="fa fa-table fa-2x" style="color: #b8551c;" title="Daily Stock Ledger"/>
+                            <div class="flex-grow-1">
+                                <div class="fw-bold">Need this for every product, day by day?</div>
+                                <div class="text-muted">
+                                    Daily Stock Ledger by Novator Technologies: all products at once,
+                                    day-by-day breakdown, running ledger, several locations,
+                                    Excel and PDF, pivot analysis.
+                                </div>
+                            </div>
+                            <button name="action_open_ledger" type="object" class="btn btn-secondary"
+                                    string="See Daily Stock Ledger" icon="fa-external-link"/>
+                        </div>
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_novator_stock_audit" model="ir.actions.act_window">
+        <field name="name">Product Stock Audit</field>
+        <field name="res_model">novator.stock.audit</field>
+        <field name="view_mode">form</field>
+        <field name="target">current</field>
+    </record>
+
+    <menuitem id="menu_novator_stock_audit"
+              name="Product Stock Audit"
+              parent="stock.menu_warehouse_report"
+              action="action_novator_stock_audit"
+              sequence="6"/>
+
+    <record id="product_template_form_view_stock_audit" model="ir.ui.view">
+        <field name="name">product.template.form.stock.audit</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <div name="button_box" position="inside">
+                <button name="action_novator_stock_audit" type="object"
+                        class="oe_stat_button" icon="fa-search"
+                        string="Stock Audit"
+                        groups="stock.group_stock_user"
+                        invisible="not is_storable or not id"/>
+            </div>
+        </field>
+    </record>
+</odoo>
