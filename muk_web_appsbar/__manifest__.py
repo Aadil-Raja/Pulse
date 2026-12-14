@@ -8,7 +8,7 @@
     'version': '18.0.1.1.7',
     'category': 'Tools/UI',
     'license': 'LGPL-3', 
-    'author': 'MuK IT',
+    'author': 'ZV',
     'website': 'http://www.mukit.at',
     'live_test_url': 'https://my.mukit.at/r/f6m',
     'contributors': [
@@ -63,9 +63,7 @@
             'muk_web_appsbar/static/src/webclient/appsbar/appsbar.scss',
         ],
     },
-    'images': [
-        'static/description/banner.png',
-    ],
+    'images': [],
     'installable': True,
     'application': False,
     'auto_install': False,

@@ -5,9 +5,6 @@ class ResCompany(models.Model):
     
     _inherit = 'res.company'
     
-    #----------------------------------------------------------
-    # Fields
-    #----------------------------------------------------------
     
     favicon = fields.Binary(
         string="Company Favicon", 

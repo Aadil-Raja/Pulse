@@ -10,7 +10,7 @@ patch(Chatter.prototype, {
             'muk_web_chatter.notifications'
         );
         this.state.showNotificationMessages = (
-            showNotificationMessages != null ? 
+            showNotificationMessages != null ?
             JSON.parse(showNotificationMessages) : true
         );
     },
@@ -22,5 +22,4 @@ patch(Chatter.prototype, {
         this.state.showNotificationMessages = showNotificationMessages;
     },
 });
-
 

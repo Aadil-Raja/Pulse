@@ -1,4 +1,4 @@
-from odoo import api, fields, models
+from odoo import fields, models
 
 
 class ResConfigSettings(models.TransientModel):
@@ -22,9 +22,6 @@ class ResConfigSettings(models.TransientModel):
     def COLOR_BUNDLE_THEME_NAME(self):
         return 'web._assets_primary_variables'
     
-    #----------------------------------------------------------
-    # Fields
-    #----------------------------------------------------------
     
     theme_favicon = fields.Binary(
         related='company_id.favicon',
@@ -52,9 +49,6 @@ class ResConfigSettings(models.TransientModel):
         string='AppsBar Background Color'
     )
     
-    #----------------------------------------------------------
-    # Helper
-    #----------------------------------------------------------
     
     def _get_theme_color_values(self):
         return self.env['web_editor.assets'].get_color_variables_values(
@@ -96,9 +90,6 @@ class ResConfigSettings(models.TransientModel):
             self.COLOR_BUNDLE_THEME_NAME,
         )
     
-    #----------------------------------------------------------
-    # Action
-    #----------------------------------------------------------
     
     def action_reset_theme_color_assets(self):
         self._reset_light_color_assets()
@@ -109,9 +100,6 @@ class ResConfigSettings(models.TransientModel):
             'tag': 'reload',
         }
     
-    #----------------------------------------------------------
-    # Functions
-    #----------------------------------------------------------
 
     def get_values(self):
         res = super().get_values()

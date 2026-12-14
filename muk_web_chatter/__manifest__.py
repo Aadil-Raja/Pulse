@@ -8,7 +8,7 @@
     'version': '18.0.1.2.7',
     'category': 'Tools/UI',
     'license': 'LGPL-3', 
-    'author': 'MuK IT',
+    'author': 'ZV',
     'website': 'http://www.mukit.at',
     'live_test_url': 'https://my.mukit.at/r/f6m',
     'contributors': [
@@ -45,9 +45,7 @@
             'muk_web_chatter/static/src/views/form/form_renderer.js',
         ],
     },
-    'images': [
-        'static/description/banner.png',
-    ],
+    'images': [],
     'installable': True,
     'application': False,
     'auto_install': False,

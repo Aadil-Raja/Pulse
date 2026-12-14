@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates id="template" xml:space="preserve">
+    <t t-name="OrderSummaryButton" t-inherit="point_of_sale.ControlButtons"
+       t-inherit-mode="extension">
+        <xpath expr="//t[@t-if='props.showRemainingButtons']/div/OrderlineNoteButton"
+               position="after">
+            <button t-att-class="buttonClass"
+                    t-on-click="onClickOrderSummary">
+                    <i class="fa fa-shopping-cart me-1"/>Order Summary
+            </button>
+        </xpath>
+    </t>
+</templates>

@@ -1,13 +1,10 @@
-from odoo import models, fields, api
+from odoo import models, fields
 
 
 class ResUsers(models.Model):
     
     _inherit = 'res.users'
     
-    #----------------------------------------------------------
-    # Properties
-    #----------------------------------------------------------
     
     @property
     def SELF_READABLE_FIELDS(self):
@@ -21,9 +18,6 @@ class ResUsers(models.Model):
             'dialog_size',
         ]
 
-    #----------------------------------------------------------
-    # Fields
-    #----------------------------------------------------------
     
     dialog_size = fields.Selection(
         selection=[

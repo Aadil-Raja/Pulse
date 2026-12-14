@@ -1,13 +1,10 @@
-from odoo import api, fields, models
+from odoo import fields, models
 
 
 class ResConfigSettings(models.TransientModel):
 
     _inherit = 'res.config.settings'
 
-    # ----------------------------------------------------------
-    # Properties
-    # ----------------------------------------------------------
 
     @property
     def COLOR_FIELDS(self):
@@ -36,9 +33,6 @@ class ResConfigSettings(models.TransientModel):
     def COLOR_BUNDLE_DARK_NAME(self):
         return 'web.assets_web_dark'
 
-    #----------------------------------------------------------
-    # Fields Light Mode
-    #----------------------------------------------------------
     
     color_brand_light = fields.Char(
         string='Brand Light Color'
@@ -64,9 +58,6 @@ class ResConfigSettings(models.TransientModel):
         string='Danger Light Color'
     )
 
-    #----------------------------------------------------------
-    # Fields Dark Mode
-    #----------------------------------------------------------
     
     color_brand_dark = fields.Char(
         string='Brand Dark Color'
@@ -92,9 +83,6 @@ class ResConfigSettings(models.TransientModel):
         string='Danger Dark Color'
     )
     
-    #----------------------------------------------------------
-    # Helper
-    #----------------------------------------------------------
     
     def _get_light_color_values(self):
         return self.env['web_editor.assets'].get_color_variables_values(
@@ -176,9 +164,6 @@ class ResConfigSettings(models.TransientModel):
             self.COLOR_BUNDLE_DARK_NAME,
         )
         
-    #----------------------------------------------------------
-    # Action
-    #----------------------------------------------------------
     
     def action_reset_light_color_assets(self):
         self._reset_light_color_assets()
@@ -194,9 +179,6 @@ class ResConfigSettings(models.TransientModel):
             'tag': 'reload',
         }
     
-    #----------------------------------------------------------
-    # Functions
-    #----------------------------------------------------------
 
     def get_values(self):
         res = super().get_values()

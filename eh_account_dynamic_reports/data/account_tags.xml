@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<odoo>
+    <data noupdate="1">
+
+        <record id="account_tag_noncash_depreciation" model="account.account.tag">
+            <field name="name">EH Non-Cash Depreciation/Amortisation</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_noncash_impairment" model="account.account.tag">
+            <field name="name">EH Non-Cash Impairment</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_noncash_provisions" model="account.account.tag">
+            <field name="name">EH Non-Cash Provisions</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_noncash_fx" model="account.account.tag">
+            <field name="name">EH Non-Cash FX</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_noncash_fair_value" model="account.account.tag">
+            <field name="name">EH Non-Cash Fair Value</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_interest_paid" model="account.account.tag">
+            <field name="name">EH Interest Paid</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_interest_received" model="account.account.tag">
+            <field name="name">EH Interest Received</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_dividends_paid" model="account.account.tag">
+            <field name="name">EH Dividends Paid</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_dividends_received" model="account.account.tag">
+            <field name="name">EH Dividends Received</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+        <record id="account_tag_income_tax_paid" model="account.account.tag">
+            <field name="name">EH Income Tax Paid</field>
+            <field name="applicability">accounts</field>
+        </record>
+
+    </data>
+</odoo>

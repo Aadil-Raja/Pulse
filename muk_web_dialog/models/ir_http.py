@@ -5,9 +5,6 @@ class IrHttp(models.AbstractModel):
 
     _inherit = "ir.http"
 
-    #----------------------------------------------------------
-    # Functions
-    #----------------------------------------------------------
     
     def session_info(self):
         result = super(IrHttp, self).session_info()

@@ -8,7 +8,7 @@
     'version': '18.0.1.2.5',
     'category': 'Themes/Backend', 
     'license': 'LGPL-3', 
-    'author': 'MuK IT',
+    'author': 'ZV',
     'website': 'http://www.mukit.at',
     'live_test_url': 'https://my.mukit.at/r/f6m',
     'contributors': [
@@ -47,10 +47,7 @@
             'muk_web_theme/static/src/views/**/*.scss',
         ],
     },
-    'images': [
-        'static/description/banner.png',
-        'static/description/theme_screenshot.png'
-    ],
+    'images': [],
     'installable': True,
     'application': False,
     'auto_install': False,

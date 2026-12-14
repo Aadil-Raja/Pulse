@@ -1,7 +1,7 @@
 import re
 import base64
 
-from odoo import models, fields, api
+from odoo import models, api
 from odoo.tools import misc
 
 from odoo.addons.base.models.assetsbundle import EXTENSIONS
@@ -11,9 +11,6 @@ class ScssEditor(models.AbstractModel):
     
     _inherit = 'web_editor.assets'
 
-    # ----------------------------------------------------------
-    # Helper
-    # ----------------------------------------------------------
 
     @api.model
     def _get_colors_attachment(self, custom_url):
@@ -100,9 +97,6 @@ class ScssEditor(models.AbstractModel):
             self.env['ir.attachment'].create(attachment_values)
             self.env['ir.asset'].create(asset_values)
 
-    # ----------------------------------------------------------
-    # Functions
-    # ----------------------------------------------------------
 
     def get_color_variables_values(self, url, bundle, variables):
         content = self._get_colors_from_url(url, bundle)
