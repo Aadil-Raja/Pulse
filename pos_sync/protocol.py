@@ -9,6 +9,26 @@ def encode(obj):
     return json.dumps(obj, allow_nan=False, sort_keys=True, separators=(',', ':'))
 
 
+def validate_opening(obj):
+    if not isinstance(obj, dict) or set(obj) != {
+        'v', 'event', 'shift', 'currency', 'cash', 'notes', 'cash_control'
+    }:
+        raise ValueError('Unexpected opening payload')
+    shift = obj['shift']
+    if (obj['v'] != 1 or not isinstance(shift, str) or str(UUID(shift)) != shift
+            or obj['event'] != shift or not isinstance(obj['currency'], str)
+            or not re.fullmatch('[A-Z]{3}', obj['currency'])
+            or type(obj['cash_control']) is not bool
+            or type(obj['cash']) not in (float, int) or not 0 <= obj['cash'] <= 10**10
+            or (not obj['cash_control'] and obj['cash'] != 0)
+            or not isinstance(obj['notes'], str) or '\x00' in obj['notes']):
+        raise ValueError('Invalid opening details')
+    data = encode(obj)
+    if len(data) > 262144:
+        raise ValueError('Opening notes too long')
+    return data
+
+
 def validate(obj):
     expected = {'v','event','order','shift','sold_utc','currency','lines','payments','total','rounding'}
     if isinstance(obj, dict) and obj.get('v') == 3 and 'pos_reference' in obj:

@@ -1,4 +1,8 @@
+import json
+import os
+from unittest.mock import patch, mock_open, Mock
 from uuid import uuid4
+import requests
 
 from odoo.tests import tagged
 from odoo.addons.point_of_sale.tests.common import TestPoSCommon
@@ -30,6 +34,68 @@ class TestPosting(TestPoSCommon):
 
     def receive(self):
         return self.queue._receive(self.device, self.sale, encode(self.sale))
+
+    def opening(self):
+        return dict(v=1, event=self.sale['shift'], shift=self.sale['shift'],
+                    notes='Drawer 1', cash=50, currency=self.currency.name, cash_control=True)
+
+    def close_empty(self):
+        self.pos_session.post_closing_cash_details(0)
+        self.pos_session.update_closing_control_state_session('test')
+        self.assertTrue(self.pos_session.close_session_from_ui()['successful'])
+
+    def test_open_before_sales_and_replay(self):
+        data = self.opening()
+        self.assertEqual(self.queue._receive_opening(self.device, data)['status'], 'retry')
+        self.assertFalse(self.pos_session.sync_source_shift)
+        self.close_empty()
+        bad = dict(data, currency='EUR' if self.currency.name != 'EUR' else 'USD')
+        self.assertEqual(self.queue._receive_opening(self.device, bad)['status'], 'review')
+        self.assertFalse(self.config.current_session_id)
+        result = self.queue._receive_opening(self.device, data)
+        self.assertEqual(result['status'], 'opened', result)
+        session = self.config.current_session_id
+        self.assertEqual(session.id, result['session_id'])
+        self.assertEqual(session.cash_register_balance_start, 50)
+        self.assertEqual(session.opening_notes, 'Drawer 1')
+        self.assertEqual(session.sync_source_shift, self.sale['shift'])
+        self.assertEqual(self.queue._receive_opening(self.device, data),
+                         dict(status='duplicate', session_id=session.id))
+        self.assertEqual(self.queue._receive_opening(self.device, dict(data, cash=40))['status'], 'conflict')
+        self.assertEqual(self.receive()['status'], 'posted')
+        self.assertEqual(session.order_ids.amount_total, 150)
+        self.assertEqual(session.cash_register_balance_end, 200)
+
+    def test_offline_opening_and_order_sequence(self):
+        self.close_empty()
+        with patch.dict(os.environ, POS_SYNC_ROLE='till', POS_SYNC_CONFIG=str(self.config.id),
+                        POS_SYNC_URL='https://test.invalid'):
+            session = self.open_new_session(50)
+            session.set_opening_control(99, 'ignored')
+            row = self.queue.search([('event', '=', session.pilot_shift)])
+            self.assertEqual(row.state, 'pending')
+            self.assertEqual(json.loads(row.payload)['cash'], 50)
+            self.sale['shift'] = session.pilot_shift
+            sale = self.queue.create(dict(origin=row.origin, sale=self.sale['order'],
+                                          event=self.sale['event'], payload=encode(self.sale), state='pending'))
+            def reply(**data):
+                return Mock(status_code=200, json=lambda: data)
+            responses = [
+                requests.ConnectionError(), reply(protocol=3, session_open=True),
+                reply(event=row.event, status='retry'), reply(protocol=3, session_open=True),
+                reply(event=row.event, status='duplicate', session_id=42),
+                reply(event=sale.event, status='posted', order_id=123),
+            ]
+            with patch('builtins.open', mock_open(read_data='test')), patch(
+                    'requests.request', side_effect=responses) as send:
+                self.assertEqual(self.queue._run_once(), 0)
+                self.assertEqual(self.queue._run_once(), 0)
+                self.assertEqual(sale.state, 'pending')
+                self.assertEqual(self.queue._run_once(), 1)
+                self.assertEqual([call.args[1].split('/')[-1] for call in send.call_args_list],
+                                 ['bootstrap', 'bootstrap', 'open', 'bootstrap', 'open', 'push'])
+            self.assertEqual(row.remote_session_id, 42)
+            self.assertEqual(sale.remote_order_id, 123)
 
     def test_automatic_matching(self):
         self.device.pop('skus')
@@ -109,7 +175,6 @@ class TestPosting(TestPoSCommon):
         self.assertEqual(row.origin, self.device['code'])
         # Reuse the isolated order as a till order to verify outgoing serialization.
         row.unlink()
-        import json
         self.assertEqual(json.loads(order._queue_sale().payload)['pos_reference'], ref)
 
     def test_duplicate_after_close(self):

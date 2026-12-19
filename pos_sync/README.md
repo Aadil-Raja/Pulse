@@ -64,16 +64,32 @@ secrets:
 Run `docker compose up -d --force-recreate odoo` in each project after configuring
 it. Install or upgrade the module in Apps. Enable Odoo cron on the till.
 
+## Upgrading to 18.0.6.0.0
+
+Upgrade the module on the central database first, then on the local database.
+This release changes the queue schema. A restart alone is insufficient.
+Schedule the upgrade between shifts and pause the uploader during each
+database upgrade. Existing sale rows remain sales. Existing open shifts are
+not reopened or backfilled. Finish any existing manual shift on both sides.
+No new environment variables or credentials are needed.
+
 ## Operating a shift
 
-1. Open a fresh dedicated central session and finish cash opening. Keep it open.
-   Open the local till. The first successful delivery binds the central session
-   to this local shift. Never mix local registers or shifts in a central session.
+1. Leave the dedicated central register closed. Open the local register and
+   confirm opening cash and notes. The till queues a session_open record using
+   the shift UUID. The uploader calls POST /api/sync/v1/open even if there
+   are no sales. Hostinger starts the session under the mapped API user at
+   receipt time using its native opening control. Currency and cash control
+   must agree. The opening balance is the full counted amount, not a cash-in.
+   The till can keep selling while disconnected. Sales for this shift wait
+   for opening confirmation. An older receiver or any other open session on
+   the mapped register leaves the opening pending. Replays return the recorded
+   session ID even after closure. Never reuse a register across counters.
 2. Make a small anonymous cash sale locally. Both tills must use the same
    three-letter currency code. No exchange rate conversion is performed.
    Once local Odoo accepts it,
    the scheduled action **POS Sync - Upload paid sales** checks every minute,
-   sending up to ten sales in queue order. An outage or unavailable session
+   sending up to ten events in queue order. An outage or unavailable session
    leaves the first affected sale pending and pauses that batch.
 3. Check Point of Sale → Orders on Hostinger. Version 18.0.5.0.0 preserves
    the local receipt number on new sales. Upgrade central first. A newer till
@@ -82,16 +98,17 @@ it. Install or upgrade the module in Apps. Enable Odoo cron on the till.
    without a receipt retain the counter/UUID fallback. Existing orders are
    unchanged. Check the payment and stock transfer.
    Replaying a matching sale returns its existing order ID.
-4. Stop sales and ensure all browser orders reached local Odoo. Reconcile all
+4. Cash In/Out and register closing still require manual handling. Stop sales
+   and ensure all browser orders reached local Odoo. Reconcile all
    local orders against central orders, payments and cash before closing the
-   central session. Odoo posts session accounting on normal close. Stock timing
+   local and central sessions manually. Odoo posts session accounting on normal close. Stock timing
    follows Odoo configuration. Never import local closing journal entries again.
 
 Use the local Odoo shell for diagnostics. Queue records have no ordinary user ACL.
 
 ~~~python
 q = env['pos.sync.stage'].sudo()
-q.search_read([('state', '!=', 'sent')], ['sale', 'state', 'message', 'remote_order_id'])
+q.search_read([('state', '!=', 'sent')], ['kind', 'session_id', 'remote_session_id', 'sale', 'state', 'message', 'remote_order_id'])
 ~~~
 
 For a manual upload run `q._run_once()` then `env.cr.commit()`. To fetch a
@@ -102,7 +119,7 @@ Review rows require manual reconciliation. Check the UUID on both systems
 before taking action. Do not delete receipts or change UUIDs to force retries.
 Existing staged or sent rows from earlier versions are not automatically posted.
 There is no backfill of earlier local orders. A closed shift cannot be silently
-reassigned. A different incoming shift waits for a fresh central session.
+reassigned. A different incoming shift waits for the previous central session to close.
 
 ## Scope and tests
 

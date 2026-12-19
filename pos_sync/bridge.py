@@ -8,7 +8,7 @@ import requests
 from odoo import api, fields, models, http
 from odoo.http import request
 from odoo.exceptions import UserError
-from .protocol import encode, validate, receipt
+from .protocol import encode, validate, validate_opening, receipt
 from .posting import attributes, post_sale, SessionUnavailable, InvalidSale
 
 _logger = logging.getLogger(__name__)
@@ -26,6 +26,25 @@ class Shift(models.Model):
         ('sync_shift_unique', 'unique(sync_source_shift)', 'Shift already imported.'),
     ]
 
+    def _set_opening_control_data(self, cashbox_value, notes):
+        result = super()._set_opening_control_data(cashbox_value, notes)
+        if (role() == 'till' and not self.rescue and self.state == 'opened'
+                and str(self.config_id.id) == os.environ.get('POS_SYNC_CONFIG')):
+            control = bool(self.config_id.cash_control)
+            data = dict(v=1, event=self.pilot_shift, shift=self.pilot_shift,
+                        currency=self.currency_id.name, cash_control=control,
+                        cash=self.cash_register_balance_start if control else 0,
+                        notes=notes or '')
+            try:
+                payload = validate_opening(data)
+                state, message = 'pending', False
+            except ValueError as exc:
+                payload, state, message = encode(data), 'review', str(exc)
+            self.env['pos.sync.stage'].sudo().create(dict(
+                kind='session_open', session_id=self.id, origin=str(self.config_id.id),
+                event=self.pilot_shift, payload=payload, state=state, message=message))
+        return result
+
 
 class Queue(models.Model):
     _name = 'pos.sync.stage'
@@ -34,7 +53,11 @@ class Queue(models.Model):
 
     origin = fields.Char(required=True)
     event = fields.Char(required=True)
-    sale = fields.Char(required=True)
+    kind = fields.Selection([('sale', 'Sale'), ('session_open', 'Register opening')],
+                            required=True, default='sale')
+    sale = fields.Char()
+    session_id = fields.Many2one('pos.session', readonly=True, ondelete='restrict')
+    remote_session_id = fields.Integer(readonly=True)
     payload = fields.Text(required=True)
     order_id = fields.Many2one('pos.order', readonly=True, ondelete='restrict')
     remote_order_id = fields.Integer(readonly=True)
@@ -43,6 +66,9 @@ class Queue(models.Model):
     _sql_constraints = [
         ('event_unique','unique(event)','Event already recorded'),
         ('sale_unique','unique(sale)','Sale already recorded'),
+        ('event_kind', "CHECK ((kind='sale' AND sale IS NOT NULL) OR "
+                       "(kind='session_open' AND sale IS NULL AND session_id IS NOT NULL))",
+         'An opening needs a register session and a sale needs an order UUID.'),
     ]
 
     @api.model
@@ -80,10 +106,28 @@ class Queue(models.Model):
                 break
             try:
                 payload = json.loads(row.payload)
-                if payload['v'] == 3 and info is None:
+                if (row.kind == 'session_open' or payload['v'] == 3) and info is None:
                     info = send('GET','bootstrap')
                     if not isinstance(info, dict) or info.get('protocol') != 3:
                         raise UserError('Waiting for central POS Sync upgrade to 18.0.4.0.0')
+                if row.kind == 'session_open':
+                    if info.get('session_open') is not True:
+                        raise UserError('Waiting for central POS Sync upgrade to 18.0.6.0.0')
+                    result = send('POST', 'open', json=payload)
+                    if not isinstance(result, dict) or result.get('event') != row.event:
+                        raise UserError('Opening acknowledgement mismatch')
+                    remote = result.get('session_id')
+                    if result.get('status') in ('opened', 'duplicate') and type(remote) is int and remote > 0:
+                        row.write(dict(state='sent', remote_session_id=remote, message=False))
+                        continue
+                    if result.get('status') in ('review', 'conflict'):
+                        row.write(dict(state='review', message=result.get('reason') or 'Opening conflict'))
+                        break
+                    raise UserError('Waiting for the previous central register to close')
+                opening = self.sudo().search([('event', '=', payload['shift']),
+                                              ('kind', '=', 'session_open')], limit=1)
+                if opening and opening.state != 'sent':
+                    raise UserError('Register opening needs confirmation or review')
                 if 'pos_reference' in payload and not (info and info.get('pos_reference') is True):
                     raise UserError('Waiting for central POS Sync upgrade to 18.0.5.0.0')
                 result = send('POST','push',json=payload)
@@ -102,6 +146,41 @@ class Queue(models.Model):
                 _logger.warning('POS sync pending for queue row %s: %s', row.id, row.message)
                 break
         return sent
+
+    @api.model
+    def _receive_opening(self, device, obj):
+        payload = validate_opening(obj)
+        config = self.env['pos.config'].browse(device['config']).exists()
+        if not config or not config.active or config.company_id.id != device['company']:
+            return dict(status='review', reason='Invalid central register configuration')
+        config = config.with_company(config.company_id)
+        sessions = config.env['pos.session']
+        # Existing open registers, even unbound ones, must never be overwritten.
+        self.env.cr.execute('SELECT id FROM pos_config WHERE id=%s FOR UPDATE', [config.id])
+        old = self.search([('event', '=', obj['event'])], limit=1)
+        if old:
+            if (old.kind != 'session_open' or old.origin != device['code']
+                    or old.payload != payload or old.session_id.config_id != config):
+                return dict(status='conflict')
+            return dict(status='duplicate', session_id=old.session_id.id)
+        if sessions.search_count([('sync_source_shift', '=', obj['shift'])]):
+            return dict(status='conflict')
+        if sessions.search_count([('config_id', '=', config.id), ('state', '!=', 'closed')]):
+            return dict(status='retry')
+        if (config.currency_id.name != obj['currency']
+                or bool(config.cash_control) != obj['cash_control']
+                or config.currency_id.round(obj['cash']) != obj['cash']):
+            return dict(status='review', reason='Check currency, amount and cash control')
+        with self.env.cr.savepoint():
+            session = sessions.create(dict(config_id=config.id, user_id=self.env.uid,
+                                           sync_source_shift=obj['shift']))
+            session.set_opening_control(obj['cash'], obj['notes'])
+            if (session.state != 'opened' or
+                    config.currency_id.compare_amounts(session.cash_register_balance_start, obj['cash'])):
+                raise UserError('Central register did not open with expected balance')
+            self.create(dict(kind='session_open', origin=device['code'], event=obj['event'],
+                             payload=payload, state='received', session_id=session.id))
+        return dict(status='opened', session_id=session.id)
 
     @api.model
     def _receive(self, device, obj, payload):
@@ -205,6 +284,20 @@ class Sync(http.Controller):
             raise Forbidden()
         return device
 
+    @http.route('/api/sync/v1/open', type='http', auth='bearer', methods=['POST'], csrf=False)
+    def open_register(self, **kwargs):
+        device = self._device()
+        raw = request.httprequest
+        if raw.mimetype != 'application/json' or not 0 < (raw.content_length or 0) <= 262144:
+            return request.make_json_response({'error': 'invalid size or type'}, status=400)
+        obj = request.get_json_data()
+        try:
+            validate_opening(obj)
+        except (ValueError, TypeError, OverflowError):
+            return request.make_json_response({'error': 'invalid opening'}, status=400)
+        result = request.env['pos.sync.stage'].sudo()._receive_opening(device, obj)
+        return request.make_json_response(dict(event=obj['event'], **result))
+
     @http.route('/api/sync/v1/push',type='http',auth='bearer',methods=['POST'],csrf=False)
     def push(self, **kwargs):
         device = self._device()
@@ -225,6 +318,6 @@ class Sync(http.Controller):
         items = request.env['product.product'].sudo().search([
             ('company_id','in',[False,device['company']]),('available_in_pos','=',True),
             ('default_code','in',device.get('skus', []))])
-        return request.make_json_response({'protocol':3,'pos_reference':True,'products':[
+        return request.make_json_response({'protocol':3,'pos_reference':True,'session_open':True,'products':[
             dict(key=p.default_code,name=p.name,price=p.lst_price) for p in items
         ]},headers=[('Cache-Control','no-store')])
