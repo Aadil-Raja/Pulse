@@ -10,6 +10,7 @@ from odoo.exceptions import UserError
 
 from .posting import InvalidSale, match_payment
 from .protocol import encode
+from .cash import cash_signature, verified_cash
 
 
 def _orders(session):
@@ -33,6 +34,10 @@ def _totals(orders, currency):
 def validate_close(obj):
     keys = {'v', 'event', 'shift', 'currency', 'opening', 'expected', 'counted',
             'orders', 'signature', 'payments', 'notes', 'closed_at'}
+    if isinstance(obj, dict) and 'cash_signature' in obj:
+        keys.add('cash_signature')
+        if not re.fullmatch('[0-9a-f]{64}', obj['cash_signature']):
+            raise ValueError('Invalid cash signature')
     if not isinstance(obj, dict) or set(obj) != keys or obj['v'] != 1:
         raise ValueError('Invalid closing payload')
     for key in ('event', 'shift'):
@@ -73,10 +78,11 @@ def capture_close(session, bank_diffs, balancing):
                          for m, a in _totals(orders, currency).items()])
     message = False
     try:
+        signature = verified_cash(session, str(session.config_id.id))
+        if signature:
+            obj['cash_signature'] = signature
         validate_close(obj)
-        if session.statement_line_ids:
-            message = 'Cash In/Out requires manual reconciliation'
-        elif balancing or any(not currency.is_zero(d) for d in bank_diffs.values()):
+        if balancing or any(not currency.is_zero(d) for d in bank_diffs.values()):
             message = 'Bank or accounting adjustments require manual reconciliation'
     except (ValueError, TypeError, OverflowError) as exc:
         message = str(exc)
@@ -101,6 +107,11 @@ def upload_close(row, obj, send):
     if (len(sales) != len(orders) or any(r.state != 'sent' or not r.remote_order_id
                                        or r.sale != r.order_id.uuid for r in sales)):
         raise UserError('Waiting for every sale in the shift to be acknowledged')
+    movements = queue.search([('kind', '=', 'cash'), ('session_id', '=', session.id)])
+    if (cash_signature(movements) != obj.get('cash_signature')
+            or any(m.state != 'sent' or not m.remote_cash_line_id
+                   or m.remote_session_id != opening.remote_session_id for m in movements)):
+        raise UserError('Waiting for confirmed cash movements')
     reply = send('POST', 'close', json=obj)
     if not isinstance(reply, dict) or reply.get('event') != row.event:
         raise UserError('Closing acknowledgement mismatch')
@@ -117,7 +128,13 @@ def upload_close(row, obj, send):
 def _reconcile(queue, device, session, obj):
     currency = session.currency_id
     orders = _orders(session)
-    if (session.statement_line_ids or currency.name != obj['currency']
+    try:
+        signature = verified_cash(session, device['code'], central=True)
+    except ValueError as exc:
+        raise InvalidSale(str(exc)) from exc
+    if signature != obj.get('cash_signature'):
+        raise InvalidSale('Cash movements differ between registers')
+    if (currency.name != obj['currency']
             or currency.compare_amounts(session.cash_register_balance_start, obj['opening'])
             or currency.compare_amounts(session.cash_register_balance_end, obj['expected'])
             or currency.round(obj['counted']) != obj['counted']):

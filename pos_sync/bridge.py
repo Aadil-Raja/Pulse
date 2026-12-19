@@ -11,6 +11,7 @@ from odoo.exceptions import UserError
 from .protocol import encode, validate, validate_opening, receipt
 from .posting import attributes, post_sale, SessionUnavailable, InvalidSale
 from .closing import capture_close, upload_close, receive_close, validate_close
+from .cash import capture_cash, receive_cash, upload_cash, validate_cash
 
 _logger = logging.getLogger(__name__)
 
@@ -46,6 +47,25 @@ class Shift(models.Model):
                 event=self.pilot_shift, payload=payload, state=state, message=message))
         return result
 
+    def try_cash_in_out(self, _type, amount, reason, extras):
+        native = super().try_cash_in_out
+        if role() != 'till' or not any(
+                str(s.config_id.id) == os.getenv('POS_SYNC_CONFIG') for s in self):
+            return native(_type, amount, reason, extras)
+        self.ensure_one()
+        if self.rescue or _type not in ('in', 'out') or type(amount) not in (int, float) or amount <= 0:
+            raise UserError('Invalid cash movement or rescue register')
+        self.flush_recordset(['state'])
+        self.env.cr.execute('SELECT state FROM pos_session WHERE id=%s FOR UPDATE', [self.id])
+        if self.env.cr.fetchone()[0] != 'opened' or self.state != 'opened':
+            raise UserError('Use the current open register for cash movements')
+        session = self.sudo()
+        before = session.statement_line_ids
+        result = native(_type, amount, reason, extras)
+        session.invalidate_recordset()
+        capture_cash(session, session.statement_line_ids - before, _type, amount, reason)
+        return result
+
     def _validate_session(self, balancing_account=False, amount_to_balance=0, bank_payment_method_diffs=None):
         closing = None
         if (role() == 'till' and not self.rescue and self.state != 'closed'
@@ -66,11 +86,13 @@ class Queue(models.Model):
     origin = fields.Char(required=True)
     event = fields.Char(required=True)
     kind = fields.Selection([('sale', 'Sale'), ('session_open', 'Register opening'),
-                             ('session_close', 'Register closing')],
+                             ('cash', 'Cash In/Out'), ('session_close', 'Register closing')],
                             required=True, default='sale')
     sale = fields.Char()
     session_id = fields.Many2one('pos.session', readonly=True, ondelete='restrict')
     remote_session_id = fields.Integer(readonly=True)
+    cash_line_id = fields.Many2one('account.bank.statement.line', readonly=True, ondelete='restrict')
+    remote_cash_line_id = fields.Integer(readonly=True)
     payload = fields.Text(required=True)
     order_id = fields.Many2one('pos.order', readonly=True, ondelete='restrict')
     remote_order_id = fields.Integer(readonly=True)
@@ -79,8 +101,10 @@ class Queue(models.Model):
     _sql_constraints = [
         ('event_unique','unique(event)','Event already recorded'),
         ('sale_unique','unique(sale)','Sale already recorded'),
-        ('event_kind', "CHECK ((kind='sale' AND sale IS NOT NULL) OR "
-                       "(kind IN ('session_open','session_close') AND sale IS NULL AND session_id IS NOT NULL))",
+        ('cash_unique', 'unique(cash_line_id)', 'Cash movement already recorded'),
+        ('event_kind', "CHECK ((kind='cash' AND cash_line_id IS NOT NULL AND sale IS NULL AND session_id IS NOT NULL) OR "
+                       "(cash_line_id IS NULL AND ((kind='sale' AND sale IS NOT NULL) OR "
+                       "(kind IN ('session_open','session_close') AND sale IS NULL AND session_id IS NOT NULL))))",
          'A register event needs a session and a sale needs an order UUID.'),
     ]
 
@@ -123,6 +147,12 @@ class Queue(models.Model):
                     info = send('GET','bootstrap')
                     if not isinstance(info, dict) or info.get('protocol') != 3:
                         raise UserError('Waiting for central POS Sync upgrade to 18.0.4.0.0')
+                if row.kind == 'cash':
+                    if info.get('cash_move') is not True:
+                        raise UserError('Waiting for central POS Sync upgrade to 18.0.8.0.0')
+                    if not upload_cash(row, payload, send):
+                        break
+                    continue
                 if row.kind == 'session_close':
                     if info.get('session_close') is not True:
                         raise UserError('Waiting for central POS Sync upgrade to 18.0.7.0.0')
@@ -317,6 +347,20 @@ class Sync(http.Controller):
         result = request.env['pos.sync.stage'].sudo()._receive_opening(device, obj)
         return request.make_json_response(dict(event=obj['event'], **result))
 
+    @http.route('/api/sync/v1/cash', type='http', auth='bearer', methods=['POST'], csrf=False)
+    def cash_move(self, **kwargs):
+        device = self._device()
+        raw = request.httprequest
+        if raw.mimetype != 'application/json' or not 0 < (raw.content_length or 0) <= 262144:
+            return request.make_json_response({'error': 'invalid size or type'}, status=400)
+        obj = request.get_json_data()
+        try:
+            payload = validate_cash(obj)
+        except (ValueError, TypeError, OverflowError):
+            return request.make_json_response({'error': 'invalid cash movement'}, status=400)
+        result = receive_cash(request.env['pos.sync.stage'].sudo(), device, obj, payload)
+        return request.make_json_response(dict(event=obj['event'], **result))
+
     @http.route('/api/sync/v1/close', type='http', auth='bearer', methods=['POST'], csrf=False)
     def close_register(self, **kwargs):
         device = self._device()
@@ -351,6 +395,6 @@ class Sync(http.Controller):
         items = request.env['product.product'].sudo().search([
             ('company_id','in',[False,device['company']]),('available_in_pos','=',True),
             ('default_code','in',device.get('skus', []))])
-        return request.make_json_response({'protocol':3,'pos_reference':True,'session_open':True,'session_close':True,'products':[
+        return request.make_json_response({'protocol':3,'pos_reference':True,'session_open':True,'session_close':True,'cash_move':True,'products':[
             dict(key=p.default_code,name=p.name,price=p.lst_price) for p in items
         ]},headers=[('Cache-Control','no-store')])

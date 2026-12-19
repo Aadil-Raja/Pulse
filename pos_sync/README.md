@@ -64,7 +64,7 @@ secrets:
 Run `docker compose up -d --force-recreate odoo` in each project after configuring
 it. Install or upgrade the module in Apps. Enable Odoo cron on the till.
 
-## Upgrading to 18.0.7.0.0
+## Upgrading to 18.0.8.0.0
 
 Upgrade the module on the central database first, then on the local database.
 This release changes the queue schema. A restart alone is insufficient.
@@ -103,16 +103,32 @@ No new environment variables or credentials are needed.
 4. Stop sales and ensure all browser orders reached local Odoo. Count the
    drawer and close locally with the actual count and notes. A successful
    local close queues session_close. The uploader waits for the opening and
-   every sale acknowledgement. POST /api/sync/v1/close reconciles order UUIDs,
+   every sale and cash movement acknowledgement. POST /api/sync/v1/close reconciles order UUIDs,
    totals, taxes, payment methods, opening cash and expected cash before
    closing the linked central register through Odoo. The original counted
    amount is used, including any cash shortage or overage. Repeated delivery
    returns the same session ID. Check for a sent session_close record.
-5. Cash In/Out, nonzero bank count differences and manual balancing require
+5. Untracked cash movements, nonzero bank count differences and manual balancing require
    manual reconciliation. Inspect review or blocked pending rows before the
    next shift. Never import local closing journal entries again. The original
    stop time is recorded in the payload. Odoo uses central processing time
    and native posting dates, so delayed shifts can cross accounting periods.
+
+### Cash In/Out
+
+Use the local Odoo Cash In/Out popup during an open shift. Choose a direction,
+enter a positive amount and a reason, and confirm once. Each native statement
+line queues a cash event in the same transaction. Its UUID derives from the
+shift UUID and local statement line ID. Two separate confirmations count as
+two movements even when amounts and reasons match.
+
+After opening confirmation, POST /api/sync/v1/cash applies the movement once
+through the linked central session. The receipt stores the local UTC timestamp.
+Central accounting uses Odoo's processing date. Do not repeat the movement
+on Hostinger. Only movements recorded after the upgrade are captured.
+Before closing, the receiver verifies individual receipts and statement lines
+even when the net movement is zero. Opening differences and automatic
+settlement lines do not generate cash events.
 
 Use the local Odoo shell for diagnostics. Queue records have no ordinary user ACL.
 
@@ -154,7 +170,7 @@ database role below. It respects the scheduled action's active flag.
 Use ordinary walk-in sales with untracked products and cash or simple bank
 payments. Refunds, invoices, customer-linked sales, fiscal positions, combos,
 lot tracking, payment terminals and cash rounding are outside the pilot.
-Customer, cashier identity, stock balance and Cash In/Out synchronization are
+Customer, cashier identity and stock balance synchronization are
 outside scope. The central order uses the API user. A sent sale confirms the
 native order. A separate sent session_close confirms register closure.
 

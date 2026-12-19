@@ -8,6 +8,7 @@ from odoo.tests import tagged
 from odoo.addons.point_of_sale.tests.common import TestPoSCommon
 
 from ..protocol import encode, validate
+from ..cash import cash_signature, movement_id, receive_cash, validate_cash
 from ..posting import match_payment, InvalidSale
 from ..closing import capture_close, receive_close, validate_close, upload_close
 from odoo.exceptions import UserError
@@ -142,6 +143,99 @@ class TestPosting(TestPoSCommon):
         self.assertFalse(self.queue.search([('event', '=', data['event'])]))
         self.assertEqual(self.send_close(data)['status'], 'closed')
         self.assertEqual(session.cash_register_difference, -2)
+
+    def test_cash_replay_and_reconciliation(self):
+        session, data = self.make_close()
+        shift = data['shift']
+        obj = dict(v=1, event=movement_id(shift, 1), shift=shift, source_line=1,
+                   currency=self.currency.name, direction='in', amount=10,
+                   reason='Change', moved_at='2026-01-01 12:01:00')
+
+        def deliver(movement):
+            return receive_cash(self.queue, self.device, movement, validate_cash(movement))
+
+        for invalid in (dict(amount=0), dict(amount=-5), dict(direction='other'), dict(event=str(uuid4()))):
+            with self.assertRaises(ValueError):
+                deliver(dict(obj, **invalid))
+        self.assertEqual(deliver(dict(obj, currency='ZZZ'))['status'], 'review')
+        first = deliver(obj)
+        self.assertEqual(first['status'], 'posted', first)
+        self.assertEqual(deliver(obj), dict(first, status='duplicate'))
+        self.assertEqual(deliver(dict(obj, amount=20))['status'], 'conflict')
+        out = dict(obj, direction='out', reason='Deposit', source_line=2, event=movement_id(shift, 2))
+        self.assertEqual(deliver(out)['status'], 'posted')
+        self.assertEqual(sorted(session.statement_line_ids.mapped('amount')), [-10, 10])
+        # Net zero still requires matching individual receipts.
+        self.assertEqual(self.send_close(data)['status'], 'review')
+        self.assertEqual(deliver(dict(out, source_line=3, event=movement_id(shift, 3)))['status'], 'posted')
+        rows = self.queue.search([('kind', '=', 'cash'), ('session_id', '=', session.id)])
+        data.update(expected=190, counted=190, cash_signature=cash_signature(rows))
+        result = self.send_close(data)
+        self.assertEqual(result['status'], 'closed', result)
+        self.assertEqual(session.cash_register_difference, 0)
+        self.assertEqual(session.move_id.state, 'posted')
+        self.assertEqual(deliver(obj), dict(first, status='duplicate'))
+        self.assertEqual(deliver(dict(obj, source_line=4, event=movement_id(shift, 4)))['status'], 'review')
+
+    def test_cash_only_shift_and_wrong_counter(self):
+        self.close_empty()
+        self.queue._receive_opening(self.device, self.opening())
+        session = self.config.current_session_id
+        shift = self.sale['shift']
+        obj = dict(v=1, event=movement_id(shift, 9), shift=shift, source_line=9,
+                   currency=self.currency.name, direction='out', amount=7.25,
+                   reason='Petty cash', moved_at='2026-01-01 12:01:00')
+        payload = validate_cash(obj)
+        wrong = dict(self.device, code='OTHER')
+        self.assertEqual(receive_cash(self.queue, wrong, obj, payload)['status'], 'conflict')
+        self.assertFalse(session.statement_line_ids)
+        data = json.loads(capture_close(session, {}, False)['payload'])
+        result = receive_cash(self.queue, self.device, obj, payload)
+        self.assertEqual(result['status'], 'posted')
+        rows = self.queue.search([('event', '=', obj['event'])])
+        data.update(shift=shift, expected=42.75, counted=42.75, cash_signature=cash_signature(rows))
+        result = self.send_close(data)
+        self.assertEqual(result['status'], 'closed', result)
+        self.assertEqual(session.cash_register_difference, 0)
+        self.assertEqual(rows.cash_line_id.move_id.state, 'posted')
+
+    def test_cash_offline_queue(self):
+        self.close_empty()
+        with patch.dict(os.environ, POS_SYNC_ROLE='till', POS_SYNC_CONFIG=str(self.config.id),
+                        POS_SYNC_URL='https://test.invalid'):
+            session = self.open_new_session(50)
+            session.try_cash_in_out('in', 20, 'Float', {'translatedType': 'in'})
+            session.try_cash_in_out('out', 5, 'Taxi', {'translatedType': 'out'})
+            session.post_closing_cash_details(65)
+            session.invalidate_recordset()
+            session.update_closing_control_state_session('Done')
+            self.assertTrue(session.close_session_from_ui()['successful'])
+            rows = self.queue.search([('session_id', '=', session.id)])
+            self.assertEqual(rows.mapped('kind'), ['session_open', 'cash', 'cash', 'session_close'])
+            opening, incoming, outgoing, closing = rows
+            self.assertEqual(closing.state, 'pending', closing.message)
+            self.assertEqual(json.loads(closing.payload)['expected'], 65)
+            opening.write(dict(state='sent', remote_session_id=42))
+            with self.assertRaises(UserError):
+                upload_close(closing, json.loads(closing.payload), Mock())
+
+            def reply(**data):
+                return Mock(status_code=200, json=lambda: data)
+
+            info = reply(protocol=3, cash_move=True, session_close=True)
+            responses = [info, requests.ConnectionError(), info,
+                         reply(event=incoming.event, status='duplicate', session_id=42, line_id=91),
+                         reply(event=outgoing.event, status='posted', session_id=42, line_id=92),
+                         reply(event=closing.event, status='closed', session_id=42)]
+            with patch('builtins.open', mock_open(read_data='test')), patch(
+                    'requests.request', side_effect=responses) as send:
+                self.queue._run_once()
+                self.assertEqual(incoming.state, 'pending')
+                self.queue._run_once()
+                self.assertEqual([c.args[1].split('/')[-1] for c in send.call_args_list],
+                                 ['bootstrap', 'cash', 'bootstrap', 'cash', 'cash', 'close'])
+            self.assertEqual(outgoing.remote_cash_line_id, 92)
+            self.assertEqual(closing.state, 'sent')
 
     def test_cash_movement_requires_manual_review(self):
         session, data = self.make_close()
