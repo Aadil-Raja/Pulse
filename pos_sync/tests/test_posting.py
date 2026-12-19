@@ -9,6 +9,8 @@ from odoo.addons.point_of_sale.tests.common import TestPoSCommon
 
 from ..protocol import encode, validate
 from ..posting import match_payment, InvalidSale
+from ..closing import capture_close, receive_close, validate_close, upload_close
+from odoo.exceptions import UserError
 
 
 @tagged('post_install', '-at_install')
@@ -96,6 +98,97 @@ class TestPosting(TestPoSCommon):
                                  ['bootstrap', 'bootstrap', 'open', 'bootstrap', 'open', 'push'])
             self.assertEqual(row.remote_session_id, 42)
             self.assertEqual(sale.remote_order_id, 123)
+
+    def make_close(self):
+        self.close_empty()
+        result = self.queue._receive_opening(self.device, self.opening())
+        self.assertEqual(result['status'], 'opened')
+        self.assertEqual(self.receive()['status'], 'posted')
+        session = self.config.current_session_id
+        data = json.loads(capture_close(session, {}, False)['payload'])
+        data.update(shift=session.sync_source_shift, counted=200, notes='Count confirmed')
+        return session, data
+
+    def send_close(self, data):
+        return receive_close(self.queue, self.device, data, validate_close(data))
+
+    def test_close_reconciliation_replay_and_next_shift(self):
+        session, data = self.make_close()
+        for changed in (dict(expected=199), dict(orders=0), dict(signature='0'*64),
+                        dict(payments=[dict(data['payments'][0], amount=149)])):
+            self.assertEqual(self.send_close(dict(data, **changed))['status'], 'review')
+            self.assertEqual(session.state, 'opened')
+        self.assertEqual(self.send_close(dict(data, shift=str(uuid4())))['status'], 'conflict')
+        result = self.send_close(data)
+        self.assertEqual(result['status'], 'closed', result)
+        self.assertEqual(session.closing_notes, 'Count confirmed')
+        self.assertEqual(session.cash_register_balance_end_real, 200)
+        self.assertEqual(session.cash_register_difference, 0)
+        self.assertEqual(session.move_id.state, 'posted')
+        self.assertEqual(sum(session.move_id.line_ids.mapped('balance')), 0)
+        self.sale['shift'] = str(uuid4())
+        self.assertEqual(self.queue._receive_opening(self.device, self.opening())['status'], 'opened')
+        self.assertEqual(self.send_close(data), dict(status='duplicate', session_id=session.id))
+        self.assertEqual(self.send_close(dict(data, counted=199))['status'], 'conflict')
+        self.assertEqual(self.config.current_session_id.state, 'opened')
+
+    def test_close_failure_rolls_back_and_count_difference(self):
+        session, data = self.make_close()
+        data['counted'] = 198
+        with patch.object(type(session), 'close_session_from_ui', return_value={'successful': False}):
+            self.assertEqual(self.send_close(data)['status'], 'review')
+        self.assertEqual(session.state, 'opened')
+        self.assertFalse(session.closing_notes)
+        self.assertFalse(self.queue.search([('event', '=', data['event'])]))
+        self.assertEqual(self.send_close(data)['status'], 'closed')
+        self.assertEqual(session.cash_register_difference, -2)
+
+    def test_cash_movement_requires_manual_review(self):
+        session, data = self.make_close()
+        session.sudo().try_cash_in_out('in', 10, 'Change', {'translatedType': 'Cash In'})
+        session.invalidate_recordset()
+        self.assertEqual(capture_close(session, {}, False)['state'], 'review')
+        self.assertEqual(self.send_close(data)['status'], 'review')
+        self.assertEqual(session.state, 'opened')
+
+    def test_empty_offline_shift_queue(self):
+        self.close_empty()
+        with patch.dict(os.environ, POS_SYNC_ROLE='till', POS_SYNC_CONFIG=str(self.config.id)):
+            session = self.open_new_session(20)
+            session.post_closing_cash_details(20)
+            session.invalidate_recordset()
+            session.update_closing_control_state_session('No sales')
+            self.assertTrue(session.close_session_from_ui()['successful'])
+        rows = self.queue.search([('session_id', '=', session.id)])
+        self.assertEqual(rows.mapped('kind'), ['session_open', 'session_close'])
+        opening, closing = rows
+        data = json.loads(closing.payload)
+        self.assertEqual(data['notes'], 'No sales')
+        self.assertEqual(data['counted'], 20)
+        self.assertEqual(data['orders'], 0)
+        send = Mock(return_value=dict(status='closed', session_id=42, event=closing.event))
+        with self.assertRaises(UserError):
+            upload_close(closing, data, send)
+        send.assert_not_called()
+        opening.write(dict(state='sent', remote_session_id=42))
+        self.assertTrue(upload_close(closing, data, send))
+        self.assertEqual(closing.state, 'sent')
+
+    def test_unsent_sale_blocks_close(self):
+        session, data = self.make_close()
+        opening = self.queue.search([('event', '=', data['shift'])])
+        opening.write(dict(origin=str(self.config.id), state='sent', remote_session_id=42))
+        session.pilot_shift = data['shift']
+        session.post_closing_cash_details(200)
+        session.invalidate_recordset()
+        session.update_closing_control_state_session('Local')
+        with patch.dict(os.environ, POS_SYNC_ROLE='till', POS_SYNC_CONFIG=str(self.config.id)):
+            self.assertTrue(session.close_session_from_ui()['successful'])
+        closing = self.queue.search([('session_id', '=', session.id), ('kind', '=', 'session_close')])
+        send = Mock()
+        with self.assertRaisesRegex(UserError, 'every sale'):
+            upload_close(closing, json.loads(closing.payload), send)
+        send.assert_not_called()
 
     def test_automatic_matching(self):
         self.device.pop('skus')

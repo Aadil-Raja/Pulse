@@ -64,13 +64,15 @@ secrets:
 Run `docker compose up -d --force-recreate odoo` in each project after configuring
 it. Install or upgrade the module in Apps. Enable Odoo cron on the till.
 
-## Upgrading to 18.0.6.0.0
+## Upgrading to 18.0.7.0.0
 
 Upgrade the module on the central database first, then on the local database.
 This release changes the queue schema. A restart alone is insufficient.
 Schedule the upgrade between shifts and pause the uploader during each
 database upgrade. Existing sale rows remain sales. Existing open shifts are
-not reopened or backfilled. Finish any existing manual shift on both sides.
+not reopened or backfilled. Shifts already linked by a confirmed 18.0.6.0.0
+opening can close automatically after both upgrades. Finish any older manual
+shift on both sides. Do not close while a database upgrade is outstanding.
 No new environment variables or credentials are needed.
 
 ## Operating a shift
@@ -98,11 +100,19 @@ No new environment variables or credentials are needed.
    without a receipt retain the counter/UUID fallback. Existing orders are
    unchanged. Check the payment and stock transfer.
    Replaying a matching sale returns its existing order ID.
-4. Cash In/Out and register closing still require manual handling. Stop sales
-   and ensure all browser orders reached local Odoo. Reconcile all
-   local orders against central orders, payments and cash before closing the
-   local and central sessions manually. Odoo posts session accounting on normal close. Stock timing
-   follows Odoo configuration. Never import local closing journal entries again.
+4. Stop sales and ensure all browser orders reached local Odoo. Count the
+   drawer and close locally with the actual count and notes. A successful
+   local close queues session_close. The uploader waits for the opening and
+   every sale acknowledgement. POST /api/sync/v1/close reconciles order UUIDs,
+   totals, taxes, payment methods, opening cash and expected cash before
+   closing the linked central register through Odoo. The original counted
+   amount is used, including any cash shortage or overage. Repeated delivery
+   returns the same session ID. Check for a sent session_close record.
+5. Cash In/Out, nonzero bank count differences and manual balancing require
+   manual reconciliation. Inspect review or blocked pending rows before the
+   next shift. Never import local closing journal entries again. The original
+   stop time is recorded in the payload. Odoo uses central processing time
+   and native posting dates, so delayed shifts can cross accounting periods.
 
 Use the local Odoo shell for diagnostics. Queue records have no ordinary user ACL.
 
@@ -144,9 +154,9 @@ database role below. It respects the scheduled action's active flag.
 Use ordinary walk-in sales with untracked products and cash or simple bank
 payments. Refunds, invoices, customer-linked sales, fiscal positions, combos,
 lot tracking, payment terminals and cash rounding are outside the pilot.
-No customer, cashier identity, stock balance or session-close synchronization
-is provided. The central order uses the API user. A sent status confirms a
-native order, not session closure.
+Customer, cashier identity, stock balance and Cash In/Out synchronization are
+outside scope. The central order uses the API user. A sent sale confirms the
+native order. A separate sent session_close confirms register closure.
 
 Run Odoo with `-u pos_sync --test-tags /pos_sync --stop-after-init` on an
 isolated test database with demo data. Before rollout test a network outage,

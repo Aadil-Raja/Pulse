@@ -10,6 +10,7 @@ from odoo.http import request
 from odoo.exceptions import UserError
 from .protocol import encode, validate, validate_opening, receipt
 from .posting import attributes, post_sale, SessionUnavailable, InvalidSale
+from .closing import capture_close, upload_close, receive_close, validate_close
 
 _logger = logging.getLogger(__name__)
 
@@ -45,6 +46,17 @@ class Shift(models.Model):
                 event=self.pilot_shift, payload=payload, state=state, message=message))
         return result
 
+    def _validate_session(self, balancing_account=False, amount_to_balance=0, bank_payment_method_diffs=None):
+        closing = None
+        if (role() == 'till' and not self.rescue and self.state != 'closed'
+                and str(self.config_id.id) == os.environ.get('POS_SYNC_CONFIG')):
+            closing = capture_close(self.sudo().with_context(lang='en_US'), bank_payment_method_diffs or {},
+                                    bool(balancing_account or amount_to_balance))
+        result = super()._validate_session(balancing_account, amount_to_balance, bank_payment_method_diffs)
+        if closing and self.state == 'closed':
+            self.env['pos.sync.stage'].sudo().create(closing)
+        return result
+
 
 class Queue(models.Model):
     _name = 'pos.sync.stage'
@@ -53,7 +65,8 @@ class Queue(models.Model):
 
     origin = fields.Char(required=True)
     event = fields.Char(required=True)
-    kind = fields.Selection([('sale', 'Sale'), ('session_open', 'Register opening')],
+    kind = fields.Selection([('sale', 'Sale'), ('session_open', 'Register opening'),
+                             ('session_close', 'Register closing')],
                             required=True, default='sale')
     sale = fields.Char()
     session_id = fields.Many2one('pos.session', readonly=True, ondelete='restrict')
@@ -67,8 +80,8 @@ class Queue(models.Model):
         ('event_unique','unique(event)','Event already recorded'),
         ('sale_unique','unique(sale)','Sale already recorded'),
         ('event_kind', "CHECK ((kind='sale' AND sale IS NOT NULL) OR "
-                       "(kind='session_open' AND sale IS NULL AND session_id IS NOT NULL))",
-         'An opening needs a register session and a sale needs an order UUID.'),
+                       "(kind IN ('session_open','session_close') AND sale IS NULL AND session_id IS NOT NULL))",
+         'A register event needs a session and a sale needs an order UUID.'),
     ]
 
     @api.model
@@ -106,10 +119,16 @@ class Queue(models.Model):
                 break
             try:
                 payload = json.loads(row.payload)
-                if (row.kind == 'session_open' or payload['v'] == 3) and info is None:
+                if (row.kind != 'sale' or payload['v'] == 3) and info is None:
                     info = send('GET','bootstrap')
                     if not isinstance(info, dict) or info.get('protocol') != 3:
                         raise UserError('Waiting for central POS Sync upgrade to 18.0.4.0.0')
+                if row.kind == 'session_close':
+                    if info.get('session_close') is not True:
+                        raise UserError('Waiting for central POS Sync upgrade to 18.0.7.0.0')
+                    if not upload_close(row, payload, send):
+                        break
+                    continue
                 if row.kind == 'session_open':
                     if info.get('session_open') is not True:
                         raise UserError('Waiting for central POS Sync upgrade to 18.0.6.0.0')
@@ -298,6 +317,20 @@ class Sync(http.Controller):
         result = request.env['pos.sync.stage'].sudo()._receive_opening(device, obj)
         return request.make_json_response(dict(event=obj['event'], **result))
 
+    @http.route('/api/sync/v1/close', type='http', auth='bearer', methods=['POST'], csrf=False)
+    def close_register(self, **kwargs):
+        device = self._device()
+        raw = request.httprequest
+        if raw.mimetype != 'application/json' or not 0 < (raw.content_length or 0) <= 262144:
+            return request.make_json_response({'error': 'invalid size or type'}, status=400)
+        obj = request.get_json_data()
+        try:
+            payload = validate_close(obj)
+        except (ValueError, TypeError, OverflowError):
+            return request.make_json_response({'error': 'invalid closing'}, status=400)
+        result = receive_close(request.env['pos.sync.stage'].sudo(), device, obj, payload)
+        return request.make_json_response(dict(event=obj['event'], **result))
+
     @http.route('/api/sync/v1/push',type='http',auth='bearer',methods=['POST'],csrf=False)
     def push(self, **kwargs):
         device = self._device()
@@ -318,6 +351,6 @@ class Sync(http.Controller):
         items = request.env['product.product'].sudo().search([
             ('company_id','in',[False,device['company']]),('available_in_pos','=',True),
             ('default_code','in',device.get('skus', []))])
-        return request.make_json_response({'protocol':3,'pos_reference':True,'session_open':True,'products':[
+        return request.make_json_response({'protocol':3,'pos_reference':True,'session_open':True,'session_close':True,'products':[
             dict(key=p.default_code,name=p.name,price=p.lst_price) for p in items
         ]},headers=[('Cache-Control','no-store')])
