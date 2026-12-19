@@ -177,8 +177,13 @@ class Order(models.Model):
             old = json.loads(previous.payload)
             base = dict(obj, v=2, lines=[{k:v for k,v in line.items() if k not in ('name','variant','options')}
                                          for line in obj['lines']])
-            if old != base or state != 'pending' or o.state not in ('paid','done','invoiced'):
+            # Odoo can return persisted split payments in a different order.
+            # Compare every entry, including duplicates, then preserve checkout order.
+            if (sorted(old['payments'], key=encode) != sorted(base['payments'], key=encode)
+                    or old != dict(base, payments=old['payments']) or state != 'pending'
+                    or o.state not in ('paid','done','invoiced')):
                 raise UserError('Order changed or still unsupported')
+            obj['payments'] = old['payments']
             return previous.write(dict(payload=encode(obj),state=state,message=False))
         return queue.create(dict(origin=str(config),event=obj['event'],sale=o.uuid,
                           payload=encode(obj),state=state,order_id=o.id,
