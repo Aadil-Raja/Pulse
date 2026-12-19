@@ -65,6 +65,32 @@ class TestPosting(TestPoSCommon):
         with self.assertRaises(InvalidSale):
             match_payment(methods | other, {}, payment)
 
+    def test_name_options_currency_and_split_payment(self):
+        self.device.pop('skus')
+        attr = self.env['product.attribute'].create(dict(name='Pilot size', create_variant='no_variant'))
+        value = self.env['product.attribute.value'].create(dict(name='S', attribute_id=attr.id))
+        self.tea.product_tmpl_id.write({'attribute_line_ids': [(0, 0, {
+            'attribute_id': attr.id, 'value_ids': [(6, 0, value.ids)]})]})
+        self.tea.product_tmpl_id.attribute_line_ids._update_product_template_attribute_values()
+        self.tea.default_code = False
+        self.sale.update(v=3, payments=[
+            dict(key=self.cash_pm1.name, kind='cash', amount=100),
+            dict(key=self.bank_pm1.name, kind='bank', amount=50)])
+        self.sale['lines'][0].update(key='', barcode='', name=self.tea.name, variant=[],
+                                     options=[['Pilot size', 'S']])
+        validate(dict(self.sale, currency='USD'))
+        self.sale['currency'] = 'EUR' if self.currency.name != 'EUR' else 'USD'
+        self.assertEqual(self.receive()['status'], 'review')
+        self.sale['currency'] = self.currency.name
+        other = self.env['product.product'].create(dict(name=self.tea.name, available_in_pos=True))
+        self.assertEqual(self.receive()['status'], 'review')
+        other.active = False
+        result = self.receive()
+        self.assertEqual(result['status'], 'posted', result)
+        order = self.env['pos.order'].browse(result['order_id'])
+        self.assertEqual(order.lines.attribute_value_ids.name, 'S')
+        self.assertEqual(len(order.payment_ids), 2)
+
     def test_duplicate_after_close(self):
         result = self.receive()
         self.assertEqual(result['status'], 'posted', result)

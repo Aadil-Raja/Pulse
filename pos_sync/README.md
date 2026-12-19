@@ -69,7 +69,9 @@ it. Install or upgrade the module in Apps. Enable Odoo cron on the till.
 1. Open a fresh dedicated central session and finish cash opening. Keep it open.
    Open the local till. The first successful delivery binds the central session
    to this local shift. Never mix local registers or shifts in a central session.
-2. Make a small anonymous PKR cash sale locally. Once local Odoo accepts it,
+2. Make a small anonymous cash sale locally. Both tills must use the same
+   three-letter currency code. No exchange rate conversion is performed.
+   Once local Odoo accepts it,
    the scheduled action **POS Sync - Upload paid sales** checks every minute,
    sending up to ten sales in queue order. An outage or unavailable session
    leaves the first affected sale pending and pauses that batch.
@@ -99,6 +101,24 @@ There is no backfill of earlier local orders. A closed shift cannot be silently
 reassigned. A different incoming shift waits for a fresh central session.
 
 ## Scope and tests
+
+Version 18.0.4.0.0 sends protocol 3 and checks the central bootstrap response
+before uploading. A legacy receiver leaves new orders pending. When both
+SKU and barcode are blank, only a unique exact English product name with
+matching variant attributes is accepted. Selected options such as size
+must also match. Duplicate names, currency mismatches, and unsupported
+custom options require review. Prefer stable identifiers for live operation.
+
+For a local Docker instance with Odoo cron disabled, a WSL user cron job
+can run the upload action for just one database. Run the following every
+minute with an absolute path to this checkout and a writable lock file:
+
+~~~sh
+flock -n /opt/odoo18/pos-sync.lock /bin/sh /opt/odoo18/custom_addons/pos_sync/run_till.sh zaid
+~~~
+
+Use only one scheduler. The script assumes the local container names and
+database role below. It respects the scheduled action's active flag.
 
 Use ordinary walk-in sales with untracked products and cash or simple bank
 payments. Refunds, invoices, customer-linked sales, fiscal positions, combos,

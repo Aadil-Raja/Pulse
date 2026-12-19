@@ -9,7 +9,7 @@ from odoo import api, fields, models, http
 from odoo.http import request
 from odoo.exceptions import UserError
 from .protocol import encode, validate, receipt
-from .posting import post_sale, SessionUnavailable, InvalidSale
+from .posting import attributes, post_sale, SessionUnavailable, InvalidSale
 
 _logger = logging.getLogger(__name__)
 
@@ -74,11 +74,18 @@ class Queue(models.Model):
         start = time.monotonic()
         rows = self.sudo().search([('state','=','pending'),
                                   ('origin','=',os.environ['POS_SYNC_CONFIG'])], limit=10)
+        ready = False
         for row in rows:
             if time.monotonic() - start > 30:
                 break
             try:
-                result = send('POST','push',json=json.loads(row.payload))
+                payload = json.loads(row.payload)
+                if payload['v'] == 3 and not ready:
+                    info = send('GET','bootstrap')
+                    if not isinstance(info, dict) or info.get('protocol') != 3:
+                        raise UserError('Waiting for central POS Sync upgrade to 18.0.4.0.0')
+                    ready = True
+                result = send('POST','push',json=payload)
                 if not isinstance(result, dict) or result.get('event') != row.event:
                     raise UserError('Receipt mismatch')
                 status = result.get('status')
@@ -135,26 +142,47 @@ class Order(models.Model):
                               ('state','in',['paid','done','invoiced'])]):
             if queue.search_count([('sale','=',o.uuid)]):
                 continue
-            obj = dict(v=2,event=str(uuid.uuid4()),order=o.uuid,shift=o.session_id.pilot_shift,
-                       sold_utc=fields.Datetime.to_string(o.date_order),currency=o.currency_id.name,
-                       total=o.amount_total,rounding=0,
-                       lines=[dict(key=l.product_id.default_code or '',barcode=l.product_id.barcode or '',
-                                   qty=l.qty,unit=l.price_unit,
-                                   discount=l.discount,amount=l.price_subtotal_incl) for l in o.lines],
-                       payments=[dict(key=p.payment_method_id.with_context(lang='en_US').name,
-                                      kind=p.payment_method_id.type,
-                                      amount=p.amount) for p in o.payment_ids])
-            try:
-                validate(obj)
-                state = 'review' if (o.to_invoice or o.fiscal_position_id or o.partner_id
-                                     or o.lines.pack_lot_ids or o.lines.combo_parent_id
-                                     or len(encode(obj)) > 262144) else 'pending'
-            except (ValueError,TypeError):
-                state = 'review'
-            queue.create(dict(origin=str(config),event=obj['event'],sale=o.uuid,
-                              payload=encode(obj),state=state,order_id=o.id,
-                              message='Unsupported sale' if state == 'review' else False))
+            o._queue_sale()
         return result
+
+    def _queue_sale(self, previous=None):
+        self.ensure_one()
+        o = self.with_context(lang='en_US')
+        queue = self.env['pos.sync.stage'].sudo()
+        config = o.config_id.id
+        if previous and (previous.state != 'review' or previous.message != 'Unsupported sale'
+                         or previous.order_id.id != o.id or previous.sale != o.uuid
+                         or previous.remote_order_id or previous.origin != str(config)):
+            raise UserError('Only a locally rejected sale can be rebuilt')
+        obj = dict(v=3,event=previous.event if previous else str(uuid.uuid4()),order=o.uuid,shift=o.session_id.pilot_shift,
+                   sold_utc=fields.Datetime.to_string(o.date_order),currency=o.currency_id.name,
+                   total=o.amount_total,rounding=0,
+                   lines=[dict(key=l.product_id.default_code or '',barcode=l.product_id.barcode or '',
+                               name=l.product_id.name,
+                               variant=attributes(l.product_id.product_template_attribute_value_ids),
+                               options=attributes(l.attribute_value_ids),
+                               qty=l.qty,unit=l.price_unit,
+                               discount=l.discount,amount=l.price_subtotal_incl) for l in o.lines],
+                   payments=[dict(key=p.payment_method_id.with_context(lang='en_US').name,
+                                  kind=p.payment_method_id.type,
+                                  amount=p.amount) for p in o.payment_ids])
+        try:
+            validate(obj)
+            state = 'review' if (o.to_invoice or o.fiscal_position_id or o.partner_id
+                                 or o.lines.pack_lot_ids or o.lines.combo_parent_id or o.lines.custom_attribute_value_ids
+                                 or len(encode(obj)) > 262144) else 'pending'
+        except (ValueError,TypeError):
+            state = 'review'
+        if previous:
+            old = json.loads(previous.payload)
+            base = dict(obj, v=2, lines=[{k:v for k,v in line.items() if k not in ('name','variant','options')}
+                                         for line in obj['lines']])
+            if old != base or state != 'pending' or o.state not in ('paid','done','invoiced'):
+                raise UserError('Order changed or still unsupported')
+            return previous.write(dict(payload=encode(obj),state=state,message=False))
+        return queue.create(dict(origin=str(config),event=obj['event'],sale=o.uuid,
+                          payload=encode(obj),state=state,order_id=o.id,
+                          message='Unsupported sale' if state == 'review' else False))
 
 
 class Sync(http.Controller):
@@ -188,6 +216,6 @@ class Sync(http.Controller):
         items = request.env['product.product'].sudo().search([
             ('company_id','in',[False,device['company']]),('available_in_pos','=',True),
             ('default_code','in',device.get('skus', []))])
-        return request.make_json_response({'products':[
+        return request.make_json_response({'protocol':3,'products':[
             dict(key=p.default_code,name=p.name,price=p.lst_price) for p in items
         ]},headers=[('Cache-Control','no-store')])

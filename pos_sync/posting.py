@@ -10,6 +10,10 @@ class InvalidSale(Exception):
     pass
 
 
+def attributes(values):
+    return sorted([[v.attribute_id.name, v.name] for v in values.with_context(lang='en_US')])
+
+
 def match_product(env, company, device, line):
     domain = [('company_id', 'in', [False, company.id]),
               ('available_in_pos', '=', True), ('sale_ok', '=', True)]
@@ -24,11 +28,28 @@ def match_product(env, company, device, line):
                         (product.barcode and product.barcode != barcode)):
             raise InvalidSale('Internal reference and barcode disagree')
         product = product or by_barcode
+    if not sku and not barcode and line.get('name'):
+        candidates = products.search(domain + [('product_tmpl_id.name', '=', line['name'])])
+        product = candidates.filtered(
+            lambda p: attributes(p.product_template_attribute_value_ids) == line['variant'])
     if len(product) != 1 or product.tracking != 'none' or product.type == 'combo':
         raise InvalidSale('Missing, ambiguous or unsupported product')
     if 'skus' in device and product.default_code not in device['skus']:
         raise InvalidSale('Product outside authorized catalogue')
     return product
+
+
+def match_options(product, line):
+    available = product.product_tmpl_id.attribute_line_ids.product_template_value_ids
+    selected = []
+    for pair in line.get('options', []):
+        value = available.filtered(lambda v: v.ptav_active and [v.attribute_id.name, v.name] == pair)
+        if len(value) != 1 or value.id in selected or (
+                value.attribute_id.create_variant != 'no_variant' and
+                value not in product.product_template_attribute_value_ids):
+            raise InvalidSale('Missing or ambiguous product option')
+        selected.append(value.id)
+    return selected
 
 
 def match_payment(methods, device, payment):
@@ -91,7 +112,10 @@ def post_sale(env, device, sale):
         total += gross
         tax += gross - net
         lines.append(Command.create(dict(
-            product_id=product.id, full_product_name=product.display_name,
+            product_id=product.id,
+            full_product_name=product.display_name + (
+                ' (' + ', '.join(v for _, v in line['options']) + ')' if line.get('options') else ''),
+            attribute_value_ids=[Command.set(match_options(product, line))],
             qty=line['qty'], price_unit=line['unit'], discount=line['discount'],
             tax_ids=[Command.set(taxes.ids)], price_subtotal=net,
             price_subtotal_incl=gross,

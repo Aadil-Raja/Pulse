@@ -1,5 +1,6 @@
 """Transport-independent validation for a restricted pilot."""
 import json
+import re
 from uuid import UUID
 from decimal import Decimal
 
@@ -11,8 +12,8 @@ def encode(obj):
 def validate(obj):
     if not isinstance(obj, dict) or set(obj) != {'v','event','order','shift','sold_utc','currency','lines','payments','total','rounding'}:
         raise ValueError('Unexpected shape')
-    if obj['v'] not in (1, 2) or obj['currency'] != 'PKR':
-        raise ValueError('Only version 1 or 2 PKR supported')
+    if obj['v'] not in (1, 2, 3) or not isinstance(obj['currency'], str) or not re.fullmatch('[A-Z]{3}', obj['currency']):
+        raise ValueError('Invalid version or currency code')
     for field in ('event','order','shift'):
         if str(UUID(str(obj[field]))) != obj[field]:
             raise ValueError('Invalid UUID')
@@ -31,11 +32,23 @@ def validate(obj):
             raise ValueError('Invalid items')
         result = Decimal(0)
         for row in rows:
-            extra = ({'barcode'} if key == 'lines' else {'kind'}) if obj['v'] == 2 else set()
+            extra = ({'barcode'} if key == 'lines' else {'kind'}) if obj['v'] >= 2 else set()
+            if obj['v'] == 3 and key == 'lines':
+                extra.update(['name', 'variant', 'options'])
             if not isinstance(row, dict) or set(row) != set(fields) | extra:
                 raise ValueError('Unexpected line')
             identifiers = [row['key'], row.get('barcode', '')]
-            if any(not isinstance(v, str) or len(v) > 128 for v in identifiers) or not any(v.strip() for v in identifiers):
+            if 'variant' in row:
+                if not isinstance(row['name'], str) or not row['name'].strip() or len(row['name']) > 512:
+                    raise ValueError('Invalid product name')
+                for values in (row['variant'], row['options']):
+                    if not isinstance(values, list) or len(values) > 64:
+                        raise ValueError('Invalid attributes')
+                    for pair in values:
+                        if (not isinstance(pair, list) or len(pair) != 2 or
+                                any(not isinstance(x, str) or not x.strip() or len(x) > 256 for x in pair)):
+                            raise ValueError('Invalid attribute value')
+            if any(not isinstance(v, str) or len(v) > 128 for v in identifiers) or ('name' not in row and not any(v.strip() for v in identifiers)):
                 raise ValueError('Missing key')
             if 'kind' in row and row['kind'] not in ('cash', 'bank'):
                 raise ValueError('Unsupported payment type')
