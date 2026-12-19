@@ -91,11 +91,33 @@ class TestPosting(TestPoSCommon):
         self.assertEqual(order.lines.attribute_value_ids.name, 'S')
         self.assertEqual(len(order.payment_ids), 2)
 
+    def test_receipt_reference_and_replay(self):
+        ref = 'Order 00009-001-0002'
+        self.sale.update(v=3, pos_reference=ref)
+        self.sale['lines'][0].update(barcode='', name=self.tea.name, variant=[], options=[])
+        self.sale['payments'][0]['kind'] = 'cash'
+        validate(self.sale)
+        with self.assertRaises(ValueError):
+            validate(dict(self.sale, pos_reference='  '))
+        result = self.receive()
+        self.assertEqual(result['status'], 'posted', result)
+        order = self.env['pos.order'].browse(result['order_id'])
+        self.assertEqual(order.pos_reference, ref)
+        self.assertEqual(order.uuid, self.sale['order'])
+        self.assertEqual(self.receive(), dict(status='duplicate', order_id=order.id))
+        row = self.queue.search([('order_id', '=', order.id)])
+        self.assertEqual(row.origin, self.device['code'])
+        # Reuse the isolated order as a till order to verify outgoing serialization.
+        row.unlink()
+        import json
+        self.assertEqual(json.loads(order._queue_sale().payload)['pos_reference'], ref)
+
     def test_duplicate_after_close(self):
         result = self.receive()
         self.assertEqual(result['status'], 'posted', result)
         order = self.env['pos.order'].browse(result['order_id'])
         self.assertEqual(order.state, 'paid')
+        self.assertEqual(order.pos_reference, 'TEST/' + self.sale['order'])
         self.assertEqual(order.payment_ids.amount, 150)
         session = self.pos_session
         session.cash_register_balance_end_real = session.cash_register_balance_end

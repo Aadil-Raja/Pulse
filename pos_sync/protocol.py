@@ -10,7 +10,13 @@ def encode(obj):
 
 
 def validate(obj):
-    if not isinstance(obj, dict) or set(obj) != {'v','event','order','shift','sold_utc','currency','lines','payments','total','rounding'}:
+    expected = {'v','event','order','shift','sold_utc','currency','lines','payments','total','rounding'}
+    if isinstance(obj, dict) and obj.get('v') == 3 and 'pos_reference' in obj:
+        expected.add('pos_reference')
+        ref = obj['pos_reference']
+        if not isinstance(ref, str) or not ref.strip() or len(ref) > 256 or not ref.isprintable():
+            raise ValueError('Invalid receipt number')
+    if not isinstance(obj, dict) or set(obj) != expected:
         raise ValueError('Unexpected shape')
     if obj['v'] not in (1, 2, 3) or not isinstance(obj['currency'], str) or not re.fullmatch('[A-Z]{3}', obj['currency']):
         raise ValueError('Invalid version or currency code')

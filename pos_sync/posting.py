@@ -133,7 +133,7 @@ def post_sale(env, device, sale):
         raise InvalidSale('Totals differ')
     orders = env['pos.order']
     order_id = orders._process_order(dict(
-        name=f"{device['code']}/{sale['order']}", uuid=sale['order'],
+        name=sale.get('pos_reference') or f"{device['code']}/{sale['order']}", uuid=sale['order'],
         date_order=sale['sold_utc'], session_id=session.id, user_id=env.uid,
         company_id=config.company_id.id, pricelist_id=config.pricelist_id.id,
         lines=lines, payment_ids=payments, state='paid', to_invoice=False,

@@ -74,17 +74,18 @@ class Queue(models.Model):
         start = time.monotonic()
         rows = self.sudo().search([('state','=','pending'),
                                   ('origin','=',os.environ['POS_SYNC_CONFIG'])], limit=10)
-        ready = False
+        info = None
         for row in rows:
             if time.monotonic() - start > 30:
                 break
             try:
                 payload = json.loads(row.payload)
-                if payload['v'] == 3 and not ready:
+                if payload['v'] == 3 and info is None:
                     info = send('GET','bootstrap')
                     if not isinstance(info, dict) or info.get('protocol') != 3:
                         raise UserError('Waiting for central POS Sync upgrade to 18.0.4.0.0')
-                    ready = True
+                if 'pos_reference' in payload and not (info and info.get('pos_reference') is True):
+                    raise UserError('Waiting for central POS Sync upgrade to 18.0.5.0.0')
                 result = send('POST','push',json=payload)
                 if not isinstance(result, dict) or result.get('event') != row.event:
                     raise UserError('Receipt mismatch')
@@ -166,6 +167,8 @@ class Order(models.Model):
                    payments=[dict(key=p.payment_method_id.with_context(lang='en_US').name,
                                   kind=p.payment_method_id.type,
                                   amount=p.amount) for p in o.payment_ids])
+        if o.pos_reference:
+            obj['pos_reference'] = o.pos_reference
         try:
             validate(obj)
             state = 'review' if (o.to_invoice or o.fiscal_position_id or o.partner_id
@@ -177,6 +180,7 @@ class Order(models.Model):
             old = json.loads(previous.payload)
             base = dict(obj, v=2, lines=[{k:v for k,v in line.items() if k not in ('name','variant','options')}
                                          for line in obj['lines']])
+            base.pop('pos_reference', None)
             # Odoo can return persisted split payments in a different order.
             # Compare every entry, including duplicates, then preserve checkout order.
             if (sorted(old['payments'], key=encode) != sorted(base['payments'], key=encode)
@@ -221,6 +225,6 @@ class Sync(http.Controller):
         items = request.env['product.product'].sudo().search([
             ('company_id','in',[False,device['company']]),('available_in_pos','=',True),
             ('default_code','in',device.get('skus', []))])
-        return request.make_json_response({'protocol':3,'products':[
+        return request.make_json_response({'protocol':3,'pos_reference':True,'products':[
             dict(key=p.default_code,name=p.name,price=p.lst_price) for p in items
         ]},headers=[('Cache-Control','no-store')])

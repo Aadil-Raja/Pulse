@@ -75,8 +75,12 @@ it. Install or upgrade the module in Apps. Enable Odoo cron on the till.
    the scheduled action **POS Sync - Upload paid sales** checks every minute,
    sending up to ten sales in queue order. An outage or unavailable session
    leaves the first affected sale pending and pauses that batch.
-3. Check Point of Sale → Orders on Hostinger. The receipt reference contains
-   the counter code and local order UUID. Check the payment and stock transfer.
+3. Check Point of Sale → Orders on Hostinger. Version 18.0.5.0.0 preserves
+   the local receipt number on new sales. Upgrade central first. A newer till
+   waits for receipt support before sending a sale with a receipt number.
+   The counter code and order UUID remain in the sync record. Older payloads
+   without a receipt retain the counter/UUID fallback. Existing orders are
+   unchanged. Check the payment and stock transfer.
    Replaying a matching sale returns its existing order ID.
 4. Stop sales and ensure all browser orders reached local Odoo. Reconcile all
    local orders against central orders, payments and cash before closing the
