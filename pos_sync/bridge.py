@@ -135,12 +135,14 @@ class Order(models.Model):
                               ('state','in',['paid','done','invoiced'])]):
             if queue.search_count([('sale','=',o.uuid)]):
                 continue
-            obj = dict(v=1,event=str(uuid.uuid4()),order=o.uuid,shift=o.session_id.pilot_shift,
+            obj = dict(v=2,event=str(uuid.uuid4()),order=o.uuid,shift=o.session_id.pilot_shift,
                        sold_utc=fields.Datetime.to_string(o.date_order),currency=o.currency_id.name,
                        total=o.amount_total,rounding=0,
-                       lines=[dict(key=l.product_id.default_code,qty=l.qty,unit=l.price_unit,
+                       lines=[dict(key=l.product_id.default_code or '',barcode=l.product_id.barcode or '',
+                                   qty=l.qty,unit=l.price_unit,
                                    discount=l.discount,amount=l.price_subtotal_incl) for l in o.lines],
                        payments=[dict(key=p.payment_method_id.with_context(lang='en_US').name,
+                                      kind=p.payment_method_id.type,
                                       amount=p.amount) for p in o.payment_ids])
             try:
                 validate(obj)
@@ -185,7 +187,7 @@ class Sync(http.Controller):
         device = self._device()
         items = request.env['product.product'].sudo().search([
             ('company_id','in',[False,device['company']]),('available_in_pos','=',True),
-            ('default_code','in',device['skus'])])
+            ('default_code','in',device.get('skus', []))])
         return request.make_json_response({'products':[
             dict(key=p.default_code,name=p.name,price=p.lst_price) for p in items
         ]},headers=[('Cache-Control','no-store')])

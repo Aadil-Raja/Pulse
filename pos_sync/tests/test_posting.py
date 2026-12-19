@@ -3,7 +3,8 @@ from uuid import uuid4
 from odoo.tests import tagged
 from odoo.addons.point_of_sale.tests.common import TestPoSCommon
 
-from ..protocol import encode
+from ..protocol import encode, validate
+from ..posting import match_payment, InvalidSale
 
 
 @tagged('post_install', '-at_install')
@@ -12,7 +13,7 @@ class TestPosting(TestPoSCommon):
         super().setUp()
         self.config = self.basic_config
         self.open_new_session()
-        self.env['product.product'].create(dict(
+        self.tea = self.env['product.product'].create(dict(
             name='Test tea', default_code='PILOT-TEA', available_in_pos=True,
             is_storable=True, taxes_id=[(5, 0, 0)], list_price=150,
         ))
@@ -29,6 +30,40 @@ class TestPosting(TestPoSCommon):
 
     def receive(self):
         return self.queue._receive(self.device, self.sale, encode(self.sale))
+
+    def test_automatic_matching(self):
+        self.device.pop('skus')
+        self.tea.barcode = 'PILOT-001'
+        self.sale['v'] = 2
+        self.sale['lines'][0].update(key='', barcode=self.tea.barcode)
+        self.sale['payments'][0].update(key='Local cash desk', kind='cash')
+        validate(dict(self.sale, currency='PKR'))
+        result = self.receive()
+        self.assertEqual(result['status'], 'posted', result)
+        order = self.env['pos.order'].browse(result['order_id'])
+        self.assertEqual(order.lines.product_id, self.tea)
+        self.assertEqual(order.payment_ids.payment_method_id, self.cash_pm1)
+
+    def test_conflicting_identifiers_and_restrictions(self):
+        self.tea.barcode = 'PILOT-001'
+        self.sale['lines'][0]['barcode'] = 'PILOT-002'
+        self.assertEqual(self.receive()['status'], 'review')
+        self.sale['lines'][0].update(key='', barcode=self.tea.barcode)
+        self.device['skus'] = []
+        self.assertEqual(self.receive()['status'], 'review')
+        self.assertFalse(self.pos_session.order_ids)
+
+    def test_payment_selection(self):
+        methods = self.cash_pm1 | self.bank_pm1
+        payment = dict(key='  ' + self.cash_pm1.name.swapcase() + ' ', kind='cash', amount=150)
+        self.assertEqual(match_payment(methods, {}, payment), self.cash_pm1)
+        payment.update(kind='bank', key=self.cash_pm1.name)
+        with self.assertRaises(InvalidSale):
+            match_payment(methods, {}, payment)
+        payment['key'] = 'Unknown wallet'
+        other = self.bank_pm1.copy(dict(name='Second bank'))
+        with self.assertRaises(InvalidSale):
+            match_payment(methods | other, {}, payment)
 
     def test_duplicate_after_close(self):
         result = self.receive()

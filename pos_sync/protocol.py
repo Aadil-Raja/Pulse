@@ -11,8 +11,8 @@ def encode(obj):
 def validate(obj):
     if not isinstance(obj, dict) or set(obj) != {'v','event','order','shift','sold_utc','currency','lines','payments','total','rounding'}:
         raise ValueError('Unexpected shape')
-    if obj['v'] != 1 or obj['currency'] != 'PKR':
-        raise ValueError('Only version 1 PKR supported')
+    if obj['v'] not in (1, 2) or obj['currency'] != 'PKR':
+        raise ValueError('Only version 1 or 2 PKR supported')
     for field in ('event','order','shift'):
         if str(UUID(str(obj[field]))) != obj[field]:
             raise ValueError('Invalid UUID')
@@ -31,10 +31,14 @@ def validate(obj):
             raise ValueError('Invalid items')
         result = Decimal(0)
         for row in rows:
-            if not isinstance(row, dict) or set(row) != set(fields):
+            extra = ({'barcode'} if key == 'lines' else {'kind'}) if obj['v'] == 2 else set()
+            if not isinstance(row, dict) or set(row) != set(fields) | extra:
                 raise ValueError('Unexpected line')
-            if not isinstance(row['key'],str) or not row['key'].strip() or len(row['key']) > 128:
+            identifiers = [row['key'], row.get('barcode', '')]
+            if any(not isinstance(v, str) or len(v) > 128 for v in identifiers) or not any(v.strip() for v in identifiers):
                 raise ValueError('Missing key')
+            if 'kind' in row and row['kind'] not in ('cash', 'bank'):
+                raise ValueError('Unsupported payment type')
             for name in fields[1:]:
                 number(row[name])
             result += number(row['amount'])

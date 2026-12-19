@@ -17,13 +17,25 @@ services:
     environment:
       POS_SYNC_ROLE: central
       POS_SYNC_DEVICES: >-
-        {"42":{"company":1,"config":7,"code":"POS01","skus":["TEA","COFFEE"],"payments":{"Cash":"Cash"}}}
+        {"6":{"company":1,"config":1,"code":"POS01"}}
 ~~~
 
-42 is the API user's ID. 7 is the **central** POS configuration ID. Assign
-a unique code to each user. List every permitted internal reference in skus.
-Payment keys are local English names and values are central English names.
-Unmapped names must match exactly. Use one active product per reference,
+6 is the API user's ID. 1 is the **central** POS configuration ID. Assign
+a unique code to each user. Upgrade central before the tills. Central accepts
+old queued sales, which lack barcode and payment type information.
+
+Omitting skus allows all eligible POS products in the company and shared
+catalogue. An explicit skus list still restricts sales by central SKU. An
+empty list allows none. The optional preview only returns listed products.
+Products match by internal reference, then barcode. Conflicting identifiers
+and ambiguous matches require review.
+
+Payment methods match by exact English name, then case and whitespace
+normalized name, then a single compatible cash or bank method. A uniquely
+available bank method can receive a differently named wallet payment. Verify
+its journal before enabling uploads. Optional payments mappings such as
+`"payments":{"Local wallet":"Central wallet"}` override name matching and
+disable type fallback for that key. Use one active product per reference,
 matching taxes, currency, units and stock locations. The till supplies the
 sale price and discount. The receiver recomputes totals with central taxes.
 Protect each key as authority to submit sales to its assigned register.

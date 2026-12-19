@@ -10,6 +10,46 @@ class InvalidSale(Exception):
     pass
 
 
+def match_product(env, company, device, line):
+    domain = [('company_id', 'in', [False, company.id]),
+              ('available_in_pos', '=', True), ('sale_ok', '=', True)]
+    products = env['product.product'].with_context(active_test=True)
+    sku, barcode = line['key'], line.get('barcode')
+    product = products.search(domain + [('default_code', '=', sku)], limit=2) if sku else products
+    if len(product) > 1:
+        raise InvalidSale('Ambiguous internal reference')
+    if barcode:
+        by_barcode = products.search(domain + [('barcode', '=', barcode)], limit=2)
+        if product and ((by_barcode and by_barcode != product) or
+                        (product.barcode and product.barcode != barcode)):
+            raise InvalidSale('Internal reference and barcode disagree')
+        product = product or by_barcode
+    if len(product) != 1 or product.tracking != 'none' or product.type == 'combo':
+        raise InvalidSale('Missing, ambiguous or unsupported product')
+    if 'skus' in device and product.default_code not in device['skus']:
+        raise InvalidSale('Product outside authorized catalogue')
+    return product
+
+
+def match_payment(methods, device, payment):
+    key, kind = payment['key'], payment.get('kind')
+    aliases = device.get('payments', {})
+    name = aliases.get(key, key)
+    def normalize(value):
+        return ' '.join(value.casefold().split())
+    matched = methods.filtered(lambda m: m.name == name)
+    if not matched:
+        matched = methods.filtered(lambda m: normalize(m.name) == normalize(name))
+    if not matched and kind and key not in aliases:
+        matched = methods.filtered(lambda m: m.type == kind and not m.split_transactions
+                                   and not m.use_payment_terminal)
+    if (len(matched) != 1 or matched.type not in ('cash', 'bank') or
+            (kind and matched.type != kind) or matched.split_transactions or
+            matched.use_payment_terminal or (payment['amount'] < 0 and not matched.is_cash_count)):
+        raise InvalidSale('Missing, ambiguous or unsupported payment method')
+    return matched
+
+
 def post_sale(env, device, sale):
     config = env['pos.config'].browse(device['config']).exists()
     if not config or config.company_id.id != device['company'] or not config.active:
@@ -39,15 +79,7 @@ def post_sale(env, device, sale):
     lines = []
     total = tax = 0.0
     for line in sale['lines']:
-        if line['key'] not in device['skus']:
-            raise InvalidSale('Product outside authorized catalogue')
-        product = env['product.product'].search([
-            ('company_id', 'in', [False, config.company_id.id]),
-            ('available_in_pos', '=', True), ('sale_ok', '=', True),
-            ('default_code', '=', line['key']),
-        ], limit=2)
-        if len(product) != 1 or product.tracking != 'none' or product.type == 'combo':
-            raise InvalidSale('Missing, ambiguous or unsupported product')
+        product = match_product(env, config.company_id, device, line)
         if line['unit'] < 0 or not 0 <= line['discount'] <= 100:
             raise InvalidSale('Invalid price or discount')
         taxes = product.taxes_id.filtered(lambda t: t.company_id == config.company_id)
@@ -67,12 +99,7 @@ def post_sale(env, device, sale):
 
     payments = []
     for payment in sale['payments']:
-        name = device.get('payments', {}).get(payment['key'], payment['key'])
-        method = session.payment_method_ids.filtered(lambda m: m.name == name)
-        if (len(method) != 1 or method.type not in ('cash', 'bank') or
-                method.split_transactions or method.use_payment_terminal or
-                (payment['amount'] < 0 and not method.is_cash_count)):
-            raise InvalidSale('Missing, ambiguous or unsupported payment method')
+        method = match_payment(session.payment_method_ids, device, payment)
         payments.append(Command.create(dict(
             payment_method_id=method.id, amount=payment['amount'],
             payment_date=sale['sold_utc'], is_change=payment['amount'] < 0,
